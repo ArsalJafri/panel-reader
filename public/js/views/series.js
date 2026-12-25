@@ -88,7 +88,7 @@ export async function mountSeries(root, { route, signal, navigate, saver, setTit
     const drawLayout = () => layout.replaceChildren(
       choice({
         label: 'Layout', name: 'mode', value: series.mode,
-        options: [['spread', 'Pages'], ['strip', 'Long strip']],
+        options: [['spread', 'Pages'], ['strip', 'Scroll']],
         onchange: (mode) => change({ mode }),
       }),
       series.mode === 'spread' ? choice({
