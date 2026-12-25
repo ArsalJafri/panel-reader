@@ -1,12 +1,12 @@
 // Creates the site on Render's free plan. Needed once: after that every push to main deploys.
 // The passcode comes from this project's env file and is never printed.
 import { execFile } from 'node:child_process';
-import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { projectRoot } from '../server/config.js';
+import { loadConfig } from '../server/config.js';
 
 const run = promisify(execFile);
 const name = 'panel-reader';
+let passcode;
 
 async function render(...args) {
   try {
@@ -15,13 +15,12 @@ async function render(...args) {
   } catch (error) {
     // The failed command line holds the passcode, so only Render's own words are passed on.
     const words = `${error.stderr ?? ''}${error.stdout ?? ''}`.trim() || 'Render gave no reason.';
-    throw new Error(words.replaceAll(process.env.PASSCODE, '[passcode]'));
+    throw new Error(words.replaceAll(passcode, '[passcode]'));
   }
 }
 
 async function main() {
-  process.loadEnvFile(join(projectRoot, '.env'));
-  if (!process.env.PASSCODE) throw new Error('No passcode yet. Run "npm run setup" first.');
+  passcode = loadConfig().passcode;
 
   const services = (await render('services')).map((entry) => entry.service ?? entry);
   if (services.some((service) => service.name === name)) {
@@ -40,7 +39,7 @@ async function main() {
     '--build-command', 'node --version',
     '--start-command', 'node server/index.js',
     '--health-check-path', '/api/health',
-    '--env-var', `PASSCODE=${process.env.PASSCODE}`,
+    '--env-var', `PASSCODE=${passcode}`,
     '--env-var', 'NODE_VERSION=24',
   );
   const service = created.service ?? created;

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,4 +19,11 @@ export function readConfig(env) {
     throw new Error('PORT must be a number from 0 to 65535.');
   }
   return { passcode, port, dataDir: env.DATA_DIR ? resolve(env.DATA_DIR) : resolve(projectRoot, 'data') };
+}
+
+/** The settings of this computer. Variables already set in the environment win over the file. */
+export function loadConfig() {
+  const envFile = resolve(projectRoot, '.env');
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
+  return readConfig(process.env);
 }

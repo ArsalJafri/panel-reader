@@ -13,5 +13,8 @@ npm start          # http://localhost:8787
 npm test
 ```
 
+Live at https://panel-reader-02sw.onrender.com (Render, free plan). Every push to `main` deploys.
+Check it with `node test/e2e/live.mjs <address>`.
+
 It runs anywhere Node 24 or Docker runs. Settings: `PASSCODE`, `PORT`, `DATA_DIR`.
 To move hosts, copy the data folder, or use Export and Import in the app.

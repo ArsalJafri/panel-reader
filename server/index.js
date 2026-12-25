@@ -1,17 +1,11 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { createApp } from './app.js';
-import { projectRoot, readConfig } from './config.js';
+import { loadConfig } from './config.js';
 
 const shutdownMs = 8000;
 
-// Variables already set in the environment win over the file.
-const envFile = join(projectRoot, '.env');
-if (existsSync(envFile)) process.loadEnvFile(envFile);
-
 let config;
 try {
-  config = readConfig(process.env);
+  config = loadConfig();
 } catch (error) {
   console.error(error.message);
   process.exit(1);
