@@ -25,6 +25,7 @@ export function createVault(store, place, log = console.error) {
   let saving = null;
   let timer = null;
   let failing = false;
+  let alone = false;     // whether the server before this one can no longer be saving
 
   const request = (path, method = 'GET', body = undefined) => fetch(`https://api.github.com${path}`, {
     method,
@@ -65,6 +66,10 @@ export function createVault(store, place, log = console.error) {
   }
 
   async function save() {
+    if (!alone) {
+      await load();
+      alone = true;
+    }
     for (let i = 0; i < tries; i += 1) {
       const bytes = Buffer.from(JSON.stringify({ version: 1, ...store.exportAll() }));
       if (blobId(bytes) === kept) return;
@@ -115,6 +120,7 @@ export function createVault(store, place, log = console.error) {
       loading ??= load().finally(() => { loading = null; });
       try {
         await loading;
+        changed(); // the server before this one may save as it stops, after this one has read
       } catch (error) {
         log(`The library could not be read: ${error.message}`);
         throw new HttpError(503, 'library-unreachable');

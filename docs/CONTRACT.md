@@ -94,7 +94,8 @@ are the same after a restore. A copy is never replaced from a server it was not 
 
 That copy is gone too when a private window is closed. So `server/vault.js` keeps the library in
 `library.json` of a private GitHub repository, in the export format. It is read before the first
-library request is answered and written a minute after a change and on SIGTERM. When someone else
+library request is answered, once more a minute later (the server before may still have been
+saving), and written a minute after a change and on SIGTERM. When someone else
 wrote in between, both are merged as on import. While it cannot be read, library requests answer
 503 `library-unreachable` without `x-library`: an empty library is never shown in its place.
 

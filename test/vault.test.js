@@ -102,6 +102,16 @@ test('two servers during a deploy lose nothing of each other', async (t) => {
   assert.deepEqual(github.library().series.map(({ title }) => title).sort(), ['Heaps', 'Other']);
 });
 
+test('what the old server saves as it stops shows up on the new one by itself', async (t) => {
+  const github = fakeGitHub();
+  const old = await boot(t, github.place({ delayMs: 60_000 }));
+  await old.call('POST', '/api/series', newSeries());
+  const next = await boot(t, github.place({ delayMs: 150 }));
+  assert.equal((await next.list()).series.length, 0, 'it has read the file already');
+  await old.stop();
+  await until(async () => (await next.list()).series.length === 1);
+});
+
 test('an unreachable or refused library is never shown as empty, nor overwritten', async (t) => {
   quiet(t);
   const github = fakeGitHub();
