@@ -25,7 +25,7 @@ async function listen(t, server) {
 }
 
 async function tempDir(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'longbox-'));
+  const dir = await mkdtemp(join(tmpdir(), 'panel-reader-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -101,7 +101,7 @@ test('every library and proxy route needs the cookie', async (t) => {
   ]) {
     assert.equal((await fetch(base + path, { method })).status, 401, `${method} ${path}`);
   }
-  const forged = [cookie.slice(0, -2) + 'xx', 'longbox=', 'longbox=9999999999.', cookie.replace(/=\d/, '=2')];
+  const forged = [cookie.slice(0, -2) + 'xx', 'panel-reader=', 'panel-reader=9999999999.', cookie.replace(/=\d/, '=2')];
   for (const value of forged) {
     assert.equal((await fetch(`${base}/api/session`, { headers: { cookie: value } })).status, 401, value);
   }
@@ -116,7 +116,7 @@ test('signing out clears the cookie, and a new passcode ends old sessions', asyn
   const { call, cookie } = await start(t, { dataDir });
   const out = await call('DELETE', '/api/session');
   assert.equal(out.status, 204);
-  assert.match(out.headers.get('set-cookie'), /^longbox=; .*Max-Age=0/);
+  assert.match(out.headers.get('set-cookie'), /^panel-reader=; .*Max-Age=0/);
 
   const port = await listen(t, createApp({ passcode: 'another-long-passcode', dataDir }));
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { cookie } })).status, 401);
@@ -142,7 +142,7 @@ test('changes need JSON and must not come from a foreign page', async (t) => {
     await fails(await signIn(passcode, { origin }), 403, 'foreign-origin');
   }
   assert.equal((await call('POST', '/api/series', newSeries(), { origin: base })).status, 201);
-  const proxied = { origin: 'https://longbox.test', 'x-forwarded-host': 'longbox.test' };
+  const proxied = { origin: 'https://panel-reader.test', 'x-forwarded-host': 'panel-reader.test' };
   assert.equal((await call('POST', '/api/series', newSeries(), proxied)).status, 200);
 });
 
@@ -493,7 +493,7 @@ test('the library moves to another server through export and import', async (t) 
   await from.call('PUT', `/api/series/${id}/progress`, { chapterUrl: chapter(1).url, page: 4, pageCount: 5 });
 
   const download = await from.call('GET', '/api/export');
-  assert.match(download.headers.get('content-disposition'), /^attachment; filename="longbox-[\d-]+\.json"$/);
+  assert.match(download.headers.get('content-disposition'), /^attachment; filename="panel-reader-[\d-]+\.json"$/);
   const file = await download.json();
   assert.equal(file.version, 1);
 

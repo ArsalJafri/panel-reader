@@ -14,7 +14,7 @@ import { GuessLimit } from '../server/session.js';
 import { openStore } from '../server/store.js';
 
 async function tempDir(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'longbox-'));
+  const dir = await mkdtemp(join(tmpdir(), 'panel-reader-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -77,7 +77,7 @@ test('configuration needs a long passcode and a sane port', () => {
   assert.throws(() => readConfig({ PASSCODE: 'x'.repeat(16), PORT: 'http' }), /PORT/);
   const config = readConfig({ PASSCODE: 'x'.repeat(16) });
   assert.equal(config.port, 8787);
-  assert.match(config.dataDir, /longbox\/data$/);
+  assert.match(config.dataDir, /\/data$/);
 });
 
 test('setup writes a private file once and never shows the passcode', async (t) => {
@@ -105,7 +105,7 @@ test('the database keeps its version and refuses a newer one', async (t) => {
   const dir = await tempDir(t);
   openStore(dir).close();
   openStore(dir).close();
-  const db = new DatabaseSync(join(dir, 'longbox.db'));
+  const db = new DatabaseSync(join(dir, 'panel-reader.db'));
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
   db.exec('PRAGMA user_version = 99');

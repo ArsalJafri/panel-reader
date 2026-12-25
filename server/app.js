@@ -117,7 +117,7 @@ export function createApp({
     'GET /api/export': ({ res }) => {
       const day = new Date().toISOString().slice(0, 10);
       sendJson(res, 200, { version: 1, series: store.exportAll() }, {
-        'content-disposition': `attachment; filename="longbox-${day}.json"`,
+        'content-disposition': `attachment; filename="panel-reader-${day}.json"`,
       });
     },
     'POST /api/import': async ({ req, res }) => {

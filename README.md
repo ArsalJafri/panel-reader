@@ -1,4 +1,4 @@
-# Longbox
+# Panel Reader
 
 Paste a link to a comic, manga or manhwa and read it as a proper digital comic book.
 

@@ -1,7 +1,7 @@
 import { createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './errors.js';
 
-const cookieName = 'longbox';
+const cookieName = 'panel-reader';
 const lifetimeSeconds = 365 * 24 * 60 * 60;
 
 const sameSecret = (a, b) => timingSafeEqual(
@@ -43,7 +43,7 @@ export class GuessLimit {
 export function createSessions(passcode, { limit = new GuessLimit(), now = Date.now } = {}) {
   // Derived from the passcode, so a new passcode signs every device out. scrypt, so that a
   // stolen cookie is no shortcut to guessing the passcode.
-  const key = scryptSync(passcode, 'longbox-session', 32);
+  const key = scryptSync(passcode, 'panel-reader-session', 32);
   const sign = (issued) => createHmac('sha256', key).update(issued).digest('base64url');
 
   const cookie = (req, value, maxAge) => {

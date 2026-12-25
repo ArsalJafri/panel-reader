@@ -19,7 +19,7 @@ try {
 
 const server = createApp(config);
 server.listen(config.port, () => {
-  console.log(`Longbox is on http://localhost:${server.address().port}`);
+  console.log(`Panel Reader is on http://localhost:${server.address().port}`);
 });
 
 function stop() {

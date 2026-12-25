@@ -77,7 +77,7 @@ const idFor = (sourceUrl) => createHash('sha256').update(sourceUrl).digest('hex'
 function migrate(db) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get();
   if (version > migrations.length) {
-    throw new Error('The library was written by a newer version of Longbox.');
+    throw new Error('The library was written by a newer version of Panel Reader.');
   }
   for (let step = version; step < migrations.length; step += 1) {
     db.exec(`BEGIN; ${migrations[step]} PRAGMA user_version = ${step + 1}; COMMIT;`);
@@ -87,7 +87,7 @@ function migrate(db) {
 /** The library. Expects input that server/validate.js has already checked. */
 export function openStore(dataDir) {
   mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(join(dataDir, 'longbox.db'));
+  const db = new DatabaseSync(join(dataDir, 'panel-reader.db'));
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
   migrate(db);
 
