@@ -128,8 +128,11 @@ export async function changeSeries(id, changes) {
   return saved;
 }
 export async function removeSeries(id) {
-  await send(seriesUrl(id), { method: 'DELETE' });
-  backup.removed(id);
+  // Sent while the page is being hidden, there may be no later moment to note it here.
+  const hidden = globalThis.document?.visibilityState === 'hidden';
+  if (hidden) backup.removed(id);
+  await send(seriesUrl(id), { method: 'DELETE', keepalive: true });
+  if (!hidden) backup.removed(id);
 }
 
 /** The whole library as the text of the file to download. */
