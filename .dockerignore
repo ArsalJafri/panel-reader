@@ -1,0 +1,6 @@
+# Everything stays out of the image unless it is named here.
+*
+!package.json
+!server
+!public
+**/.DS_Store

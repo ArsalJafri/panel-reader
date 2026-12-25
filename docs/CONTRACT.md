@@ -65,7 +65,7 @@ fitting status. Any path that is not a file and not `/api/*` returns `index.html
 | `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`. Errors: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 502 `unreachable` |
 | `GET /api/image?url=&from=` | streams one image; `from` is the chapter page, sent as Referer. Nothing is stored |
 | `GET /api/series` | `{series:[SeriesSummary]}`, most recently read or added first |
-| `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes title, cover and chapters and keeps the saved mode, direction, offset and progress. Returns Series |
+| `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes cover and chapters and keeps the saved title, mode, direction, offset and progress. Returns Series |
 | `GET /api/series/:id` | Series |
 | `PATCH /api/series/:id` | any of `{title, coverUrl, mode, direction, offset}`. Returns Series |
 | `DELETE /api/series/:id` | 204 |
