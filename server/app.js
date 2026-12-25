@@ -7,6 +7,7 @@ import { createSessions } from './session.js';
 import { sendStatic } from './static.js';
 import { openStore } from './store.js';
 import { createUsage } from './usage.js';
+import { createVault } from './vault.js';
 import * as validate from './validate.js';
 
 const megabyte = 1024 * 1024;
@@ -69,13 +70,16 @@ function isForeign(req) {
  * @param {string} [options.publicDir]
  * @param {number} [options.timeoutMs] limit for outbound requests
  * @param {object} [options.usage] see createUsage
+ * @param {object} [options.vault] where the library is kept for good, see createVault
  * @returns {http.Server}
  */
 export function createApp({
   passcode, dataDir, fetch, lookup, publicDir = join(projectRoot, 'public'), timeoutMs = 20_000,
-  usage = createUsage(),
+  usage = createUsage(), vault: place,
 }) {
   const store = openStore(dataDir);
+  const vault = createVault(store, place);
+  vault.ready().catch(() => {}); // the first request for the library asks again
   const sessions = createSessions(passcode);
   const outbound = { fetch, lookup, timeoutMs, usage };
 
@@ -97,7 +101,7 @@ export function createApp({
     'DELETE /api/session': ({ req, res }) => sendNothing(res, { 'set-cookie': sessions.signOut(req) }),
     'GET /api/page': ({ res, query }) => sendPage(res, query, outbound),
     'GET /api/image': ({ res, query }) => sendImage(res, query, outbound),
-    'GET /api/series': ({ res }) => sendJson(res, 200, { series: store.list() }),
+    'GET /api/series': ({ res }) => sendJson(res, 200, { series: store.list(), kept: vault.state() }),
     'POST /api/series': async ({ req, res }) => {
       const input = validate.newSeries(await readJson(req, bodyLimits.other));
       const { series, created } = store.save(input);
@@ -139,8 +143,14 @@ export function createApp({
 
     if (Object.hasOwn(openRoutes, key)) return openRoutes[key](context);
     if (!sessions.isSignedIn(req)) throw new HttpError(401, 'signed-out');
-    res.setHeader('x-library', store.libraryId);
-    if (Object.hasOwn(routes, key)) return routes[key](context);
+    const aboutLibrary = /^\/api\/(series|export|import)(\/|$)/.test(path);
+    if (aboutLibrary) await vault.ready();
+    if (vault.isReady()) res.setHeader('x-library', store.libraryId);
+    if (Object.hasOwn(routes, key)) {
+      await routes[key](context);
+      if (aboutLibrary && method !== 'GET') vault.changed();
+      return undefined;
+    }
     const pathExists = Object.keys({ ...openRoutes, ...routes }).some((route) => route.split(' ')[1] === pattern);
     throw pathExists ? new HttpError(405, 'method-not-allowed') : notFound();
   }
@@ -166,7 +176,7 @@ export function createApp({
   });
   server.on('close', () => {
     usage.flush();
-    store.close();
+    vault.flush().finally(() => store.close());
   });
   return server;
 }

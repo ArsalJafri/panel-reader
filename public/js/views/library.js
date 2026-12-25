@@ -5,7 +5,7 @@ import { cover } from './cover.js';
 import { createDiscard } from './discard.js';
 import { divider, titleSize } from './divider.js';
 import { openPasted } from './open.js';
-import { appMessage, count, linkMessage, STEPS } from './messages.js';
+import { appMessage, count, KEPT, linkMessage, STEPS } from './messages.js';
 import { chapterName, continueTarget, isMidway, seriesFraction } from './progress.js';
 import { linkIn, readerPath, seriesPath } from './routes.js';
 
@@ -22,6 +22,7 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
   const shelf = h('section', { class: 'shelf', 'aria-label': 'Library' });
   const note = h('p', { class: 'footer-note', role: 'status' }, notice ?? '');
   const exportLink = h('button', { class: 'quiet', type: 'button', onclick: takeOut }, 'Export library');
+  const keptNote = h('p', { class: 'footer-small', id: 'sign-out-help' });
   root.append(
     h('div', { class: 'sunburst', 'aria-hidden': 'true' }),
     h('header', { class: 'top' }, h('a', { class: 'home', href: '/' }, mark(), 'Panel Reader')),
@@ -32,7 +33,10 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
     shelf.replaceChildren(waiting('Opening the library'));
     try {
       await Promise.all([saver.settled(), discard.finish()]);
-      draw(await api.listSeries(signal), { entering: true });
+      const { series, kept } = await api.listLibrary(signal);
+      keptNote.textContent = KEPT[kept];
+      keptNote.classList.toggle('is-trouble', kept === 'failing');
+      draw(series, { entering: true });
     } catch (error) {
       if (signal.aborted || error.code === 'signed-out') return;
       shelf.replaceChildren(trouble(appMessage(error),
@@ -82,8 +86,7 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
         h('button', { class: 'quiet', type: 'button', onclick: () => file.click() }, 'Import library'),
         file,
         h('button', { class: 'quiet', type: 'button', 'aria-describedby': 'sign-out-help', onclick: signOut }, 'Sign out')),
-      h('p', { class: 'footer-small', id: 'sign-out-help' },
-        'This device keeps a copy of your library, to put it back when the server forgets it. Signing out deletes that copy. If you read on no other device, export the library first or it will be lost.'));
+      keptNote);
   }
 
   async function takeOut() {

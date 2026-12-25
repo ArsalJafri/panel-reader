@@ -24,6 +24,8 @@ const APP = {
   'not-found': ['That is not in the library.', 'It may have been removed.'],
   'restore-failed': ['The server lost the library and it could not be put back yet.',
     'The copy on this device is safe. Try again in a moment.'],
+  'library-unreachable': ['Your saved library cannot be reached right now.',
+    'Nothing is lost. Try again in a moment.'],
   'server-error': ['Panel Reader ran into a problem.', 'Try again in a moment.'],
 };
 
@@ -50,6 +52,13 @@ export const STEPS = {
 };
 
 export const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+
+/** Under Sign out: where the library is, and what signing out does to it. */
+export const KEPT = {
+  saved: 'Your library is saved in your private GitHub repository. It comes back after a restart, in a private window and on a new device. Signing out only deletes the copy on this device.',
+  failing: 'Your latest changes could not be saved to your private GitHub repository. Panel Reader keeps trying. Until this message is gone, export the library before you sign out or close a private window.',
+  none: 'Only this device keeps a copy of your library, to put it back when the server forgets it. Signing out or closing a private window deletes that copy. If you read on no other device, export the library first or it will be lost.',
+};
 
 /** The outcome of looking for new chapters. */
 export function refreshMessage(before, after) {

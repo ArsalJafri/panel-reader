@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import zlib from 'node:zlib';
 import { chromium, devices } from 'playwright-core';
 import { createApp } from '../../server/app.js';
+import { fakeGitHub } from '../fake-github.js';
 
 const passcode = 'only-for-this-test-run';
 const output = new URL('../output/', import.meta.url).pathname;
@@ -45,12 +46,13 @@ function png(width, height) {
     chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-async function startServer(port = 0) {
+async function startServer(port = 0, vault = undefined) {
   const dataDir = await mkdtemp(join(tmpdir(), 'panel-reader-e2e-'));
   const proxied = [];
   const server = createApp({
     passcode,
     dataDir,
+    vault,
     lookup: async () => [{ address: '93.184.216.34', family: 4 }],
     fetch: async (url) => {
       if (pages.has(url)) return new Response(pages.get(url), { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -229,6 +231,34 @@ const scenarios = {
       await until(page, 3);
       assert.deepEqual(problems, []);
     } finally { await context.close(); await server.stop(); }
+  },
+
+  async 'a restarted server and a new private window still have the library and the place'() {
+    const github = fakeGitHub();
+    const { defaultBrowserType, ...phone } = devices['iPhone 13'];
+    let server = await startServer(0, github.place());
+    const before = await visit(phone);
+    let after;
+    try {
+      await paste(before.page, server.base, chapterOne);
+      await before.page.locator('.reader img').first().waitFor();
+      const { width, height } = before.page.viewportSize();
+      await before.page.touchscreen.tap(width * 0.08, height / 2);
+      await until(before.page, 2);
+      await before.page.waitForTimeout(1500);
+      await before.context.close();                    // closing a private window deletes everything
+      await server.stop();
+      server = await startServer(0, github.place());
+      after = await visit(phone);
+      await after.page.goto(`${server.base}/#key=${passcode}`);
+      await after.page.getByText('Kagurabachi').first().waitFor();
+      await after.page.getByText('saved in your private GitHub repository').scrollIntoViewIfNeeded();
+      await after.page.waitForTimeout(500);
+      await shot(after.page, 'phone-new-private-window');
+      await after.page.getByText('Continue').first().click();
+      await until(after.page, 2);
+      assert.deepEqual([...before.problems, ...after.problems], []);
+    } finally { await before.context.close(); await after?.context.close(); await server.stop(); }
   },
 
   async 'a comic without declared sizes reads left to right, and scrolls when asked'() {

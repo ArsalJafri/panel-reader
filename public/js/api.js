@@ -112,7 +112,9 @@ function decode(bytes, contentType) {
   return decoder.decode(bytes);
 }
 
-export const listSeries = async (signal) => (await json('/api/series', { signal })).series;
+/** {series, kept}: kept is 'saved', 'failing', or 'none' when only devices hold a copy. */
+export const listLibrary = (signal) => json('/api/series', { signal });
+export const listSeries = async (signal) => (await listLibrary(signal)).series;
 export const getSeries = (id, signal) => json(seriesUrl(id), { signal });
 
 export async function saveSeries(series, signal) {

@@ -160,6 +160,7 @@
 .footer-actions { display: flex; flex-wrap: wrap; column-gap: var(--gap-5); }
 .footer-small { max-width: 34rem; color: var(--paper-dim); }
 .footer .quiet { color: var(--paper-dim); }
+.footer-small.is-trouble { color: var(--trouble); }
 
 /* A series */
 

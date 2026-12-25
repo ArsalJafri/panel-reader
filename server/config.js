@@ -18,7 +18,10 @@ export function readConfig(env) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('PORT must be a number from 0 to 65535.');
   }
-  return { passcode, port, dataDir: env.DATA_DIR ? resolve(env.DATA_DIR) : resolve(projectRoot, 'data') };
+  const { LIBRARY_REPO: repo, LIBRARY_TOKEN: token } = env;
+  if (Boolean(repo) !== Boolean(token)) throw new Error('LIBRARY_REPO and LIBRARY_TOKEN go together.');
+  if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('LIBRARY_REPO must look like owner/name.');
+  return { passcode, port, vault: repo ? { repo, token } : undefined, dataDir: env.DATA_DIR ? resolve(env.DATA_DIR) : resolve(projectRoot, 'data') };
 }
 
 /** The settings of this computer. Variables already set in the environment win over the file. */

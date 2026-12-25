@@ -424,7 +424,7 @@ test('a series is created, refreshed, changed and deleted', async (t) => {
   for (const [method, suffix, body] of [
     ['GET', ''], ['DELETE', ''], ['PATCH', '', {}], ['PUT', '/progress', { chapterUrl: 'https://a.test/', page: 0, pageCount: 1 }],
   ]) await fails(await call(method, path + suffix, body), 404, 'not-found');
-  assert.deepEqual(await (await call('GET', '/api/series')).json(), { series: [] });
+  assert.deepEqual(await (await call('GET', '/api/series')).json(), { series: [], kept: 'none' });
 });
 
 test('the list starts with what was read or added last', async (t) => {

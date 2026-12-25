@@ -17,5 +17,8 @@ Live at https://panel-reader-02sw.onrender.com (Render, free plan). Every push t
 Check it with `node test/e2e/live.mjs <address>`.
 The host allows 5 GB of traffic a month. `npm run usage` adds up the log by site.
 
-It runs anywhere Node 24 or Docker runs. Settings: `PASSCODE`, `PORT`, `DATA_DIR`.
+It runs anywhere Node 24 or Docker runs. Settings: `PASSCODE`, `PORT`, `DATA_DIR`,
+and for a host that loses its disk `LIBRARY_REPO` (`owner/name` of a private GitHub repository
+with a `library.json`) and `LIBRARY_TOKEN` (a key with read and write access to its contents only).
+An empty `library.json` is `{"version":1,"series":[],"removed":[]}`.
 To move hosts, copy the data folder, or use Export and Import in the app.

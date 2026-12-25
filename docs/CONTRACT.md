@@ -64,7 +64,7 @@ fitting status. Any path that is not a file and not `/api/*` returns `index.html
 | `DELETE /api/session` | clears it |
 | `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`. Errors: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 424 `unreachable` |
 | `GET /api/image?url=&from=` | streams one image; `from` is the chapter page, sent as Referer. Nothing is stored here; the browser may keep it for 30 days. WEBTOON images are asked for at quality 70 instead of 90 |
-| `GET /api/series` | `{series:[SeriesSummary]}`, most recently read or added first |
+| `GET /api/series` | `{series:[SeriesSummary], kept}`, most recently read or added first. `kept` is `saved`, `failing` while the last save did not get through, or `none` without a repository |
 | `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes cover and chapters and keeps the saved title, mode, direction, offset and progress. Returns Series |
 | `GET /api/series/:id` | Series |
 | `PATCH /api/series/:id` | any of `{title, coverUrl, mode, direction, offset}`. Returns Series |
@@ -91,6 +91,12 @@ the library and puts it back. Every signed-in response carries `x-library`, a ra
 with the database: a new id means a new, empty database. A device that sees an id it does not
 know imports its copy before anything else. Series ids are derived from `sourceUrl`, so they
 are the same after a restore. A copy is never replaced from a server it was not restored to.
+
+That copy is gone too when a private window is closed. So `server/vault.js` keeps the library in
+`library.json` of a private GitHub repository, in the export format. It is read before the first
+library request is answered and written a minute after a change and on SIGTERM. When someone else
+wrote in between, both are merged as on import. While it cannot be read, library requests answer
+503 `library-unreachable` without `x-library`: an empty library is never shown in its place.
 
 Outbound requests must never reach a private network: http and https only, and every hop of a
 redirect is resolved, checked against private, loopback, link-local and metadata ranges
