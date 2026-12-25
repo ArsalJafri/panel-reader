@@ -4,7 +4,7 @@ html { background: var(--ink); color: var(--paper); font: 400 100%/1.5 var(--tex
 body { margin: 0; min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
 
 h1, h2, h3, p, ul, fieldset { margin: 0; padding: 0; border: 0; }
-h1, h2, h3 { font: 600 var(--size-xl)/1.05 var(--display); text-wrap: balance; }
+h1, h2, h3 { font: 400 var(--size-xl)/1.1 var(--display); text-transform: uppercase; letter-spacing: 0.01em; text-wrap: balance; }
 ul { list-style: none; }
 p { text-wrap: pretty; overflow-wrap: anywhere; }
 img, svg { display: block; }
@@ -14,43 +14,52 @@ button, summary, label { touch-action: manipulation; }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
 
-:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
-/* Cyan on cardboard has almost no contrast, so focus is drawn in ink there. */
-.on-board :focus-visible { outline-color: var(--ink); }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
+/* On the red slab, parchment is what stands out. */
+.on-board :focus-visible { outline-color: var(--paper); }
 [tabindex="-1"]:focus { outline: none; }
 
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* A slanted slab. The slant is on a layer behind, so the words stay upright and the focus
+   ring is not cut off. */
 .button {
+  --fill: var(--act); --edge: transparent;
+  position: relative; isolation: isolate;
   display: inline-flex; align-items: center; justify-content: center;
   min-height: var(--tap); padding: 0 var(--gap-5);
-  border: 0; border-radius: var(--radius);
-  background: var(--cyan); color: var(--ink);
+  border: 0; background: none; color: var(--ink);
   font-weight: 600; white-space: nowrap;
 }
+.button::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: var(--fill); box-shadow: inset 0 0 0 2px var(--edge);
+  transform: skewX(var(--lean)); transition: transform var(--snap), background-color var(--snap);
+}
+.button:active:not(:disabled)::before { transform: skewX(var(--lean)) scale(0.96); }
 .button:disabled { opacity: 0.6; cursor: default; }
-.button-line { background: none; color: var(--cyan); box-shadow: inset 0 0 0 1px var(--cyan); }
-.button-trouble { background: var(--magenta); }
-.on-board .button { background: var(--ink); color: var(--cyan); }
-.on-board .button-plain { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.button-line { --fill: transparent; --edge: var(--act); color: var(--act); }
+.button-trouble { --fill: var(--trouble); }
+.on-board .button { --fill: var(--ink); color: var(--paper); }
+.on-board .button-plain { --fill: transparent; --edge: var(--paper); color: var(--paper); }
 
 /* An action that should not compete: words only, still a full target. */
 .quiet {
   display: inline-flex; align-items: center; min-height: var(--tap); padding: 0;
-  border: 0; background: none; color: var(--cyan);
+  border: 0; background: none; color: var(--act);
 }
 .quiet:disabled { color: var(--paper-dim); cursor: default; }
-.quiet-trouble { color: var(--magenta); }
+.quiet-trouble { color: var(--trouble); }
 
 .field {
   width: 100%; min-width: 0; min-height: var(--tap); padding: 0 var(--gap-3);
-  border: 1px solid var(--paper-dim); border-radius: var(--radius);
+  border: 2px solid var(--paper); border-radius: var(--radius);
   background: var(--page-ground); color: var(--paper);
 }
 .field::placeholder { color: var(--paper-dim); opacity: 1; }
-.field[aria-invalid] { border-color: var(--magenta); }
-.field:focus { outline: 2px solid var(--cyan); outline-offset: 0; border-color: var(--cyan); }
-.field-row { display: flex; gap: var(--gap-2); }
+.field[aria-invalid] { border-color: var(--trouble); }
+.field:focus { outline: 3px solid var(--act); outline-offset: 0; border-color: var(--act); }
+.field-row { display: flex; gap: var(--gap-4); }
 .field-row .button { flex: none; }
 
 .actions { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
@@ -59,12 +68,12 @@ button { cursor: pointer; }
 
 .meter { height: 4px; background: var(--ink-line); overflow: hidden; }
 .meter::before {
-  content: ""; display: block; height: 100%; background: var(--yellow);
+  content: ""; display: block; height: 100%; background: var(--gold);
   transform: scaleX(var(--read, 0)); transform-origin: left; transition: transform var(--turn);
 }
 
-.trouble { max-width: 38rem; padding-left: var(--gap-4); border-left: 4px solid var(--magenta); }
-.trouble-what { font-weight: 600; color: var(--magenta); }
+.trouble { max-width: 38rem; }
+.trouble-what { font-weight: 600; color: var(--trouble); }
 .trouble .actions { margin-top: var(--gap-4); }
 
 /* Shown only when loading takes long enough to be noticed. */
@@ -72,13 +81,33 @@ button { cursor: pointer; }
 @keyframes appear { from { visibility: hidden; } to { visibility: visible; } }
 
 @media (hover: hover) {
-  .button:hover:not(:disabled) { background: var(--paper); }
-  .button-line:hover:not(:disabled) { background: none; color: var(--paper); box-shadow: inset 0 0 0 1px var(--paper); }
-  .on-board .button:hover:not(:disabled) { background: var(--page-ground); color: var(--paper); }
-  .on-board .button-plain:hover:not(:disabled) { background: var(--ink); color: var(--board); }
+  .button:hover:not(:disabled) { --fill: var(--paper); color: var(--ink); }
+  .button:hover:not(:disabled):not(:active)::before { transform: skewX(calc(var(--lean) * 1.8)) scale(1.04); }
+  .on-board .button:hover:not(:disabled) { --fill: var(--paper); --edge: transparent; color: var(--ink); }
   .quiet:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 0.25em; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; animation-iteration-count: 1 !important; }
 }
+
+/* Letters cut from different pages */
+.cutout { display: inline-flex; flex-wrap: wrap; gap: 0.12em 0.32em; }
+.cutout-word { display: inline-flex; align-items: center; }
+.cutout-letter { display: inline-block; padding: 0.02em 0.09em; line-height: 1.12; transform: rotate(var(--tilt)) translateY(var(--drop)); }
+.cutout-0 { background: var(--paper); color: var(--ink); }
+.cutout-1 { background: var(--slab); color: var(--paper); }
+.cutout-2 { color: var(--paper); }
+.cutout-3 { background: var(--ink); color: var(--paper); box-shadow: inset 0 0 0 0.05em var(--paper); }
+.cutout-4 { background: var(--gold); color: var(--ink); }
+
+/* From one page to the next: a cut to black, slashed away to red, slashed away to the page.
+   Only a layer over the page, so taps reach what is already there. */
+.slash { position: fixed; inset: 0; z-index: 10; overflow: hidden; pointer-events: none; }
+.slash::before, .slash::after {
+  content: ""; position: absolute; inset: 0 -30vh; transform: skewX(-14deg);
+  animation: slash 300ms cubic-bezier(0.6, 0, 0.3, 1) both;
+}
+.slash::before { background: var(--slab); border-left: 10px solid var(--paper); animation-delay: 90ms; }
+.slash::after { background: var(--page-ground); }
+@keyframes slash { to { transform: translateX(calc(100vw + 60vh)) skewX(-14deg); } }

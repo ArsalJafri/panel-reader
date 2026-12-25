@@ -62,6 +62,17 @@ function render({ scrollTo, notice, focus } = {}) {
   }
 }
 
+/** Draws the next view and slashes the dark away from it. It can be used from the first moment. */
+function turnTo(options, { still = false } = {}) {
+  render(options);
+  if (still || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelector('.slash')?.remove();
+  const slash = h('div', { class: 'slash', 'aria-hidden': 'true', onanimationend: ({ pseudoElement }) => {
+    if (pseudoElement === '::before') slash.remove();
+  } });
+  document.body.append(slash);
+}
+
 function setTitle(text) {
   document.title = text ? `${text} · Panel Reader` : 'Panel Reader';
 }
@@ -74,7 +85,7 @@ function navigate(path, { replace = false, notice } = {}) {
   rememberScroll();
   if (replace) history.replaceState({ ...entry(), key: newKey() }, '', path);
   else history.pushState({ key: newKey(), from: here() }, '', path);
-  render({ notice, focus: true });
+  turnTo({ notice, focus: true });
 }
 
 const replaceUrl = (path) => history.replaceState(entry(), '', path);
@@ -129,10 +140,11 @@ async function useKey(passcode) {
 api.onSignedOut(() => lock());
 history.scrollRestoration = 'manual';
 
-window.addEventListener('popstate', () => {
+window.addEventListener('popstate', (event) => {
   if (keyInHash(location.hash)) return;
   rememberScroll();
-  render({ scrollTo: scrolls.get(entry().key), focus: true });
+  // Swiping back on a phone already moves the page.
+  turnTo({ scrollTo: scrolls.get(entry().key), focus: true }, { still: event.hasUAVisualTransition });
 });
 window.addEventListener('hashchange', () => {
   const key = keyInHash(location.hash);

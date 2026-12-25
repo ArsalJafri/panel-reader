@@ -1,7 +1,8 @@
 import * as api from '../api.js';
 import * as extract from '../extract/index.js';
-import { h, mark, meter, setMeter, trouble, waiting } from './dom.js';
+import { crossIcon, cutout, h, mark, meter, setMeter, trouble, waiting } from './dom.js';
 import { cover } from './cover.js';
+import { createDiscard } from './discard.js';
 import { divider, titleSize } from './divider.js';
 import { openPasted } from './open.js';
 import { appMessage, count, linkMessage, STEPS } from './messages.js';
@@ -14,6 +15,7 @@ const EXAMPLE = 'https://www.peppercarrot.com/en/webcomics/peppercarrot.html';
 let draft = '';
 // Series already fetched in full, by id. A summary names neither the chapter nor its place.
 const details = new Map();
+const discard = createDiscard({ remove: api.removeSeries });
 
 export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut }) {
   const opener = buildOpener({ signal, navigate });
@@ -21,6 +23,7 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
   const note = h('p', { class: 'footer-note', role: 'status' }, notice ?? '');
   const exportLink = h('button', { class: 'quiet', type: 'button', onclick: takeOut }, 'Export library');
   root.append(
+    h('div', { class: 'sunburst', 'aria-hidden': 'true' }),
     h('header', { class: 'top' }, h('a', { class: 'home', href: '/' }, mark(), 'Panel Reader')),
     h('main', { class: 'library' }, opener.node, shelf),
     footer());
@@ -28,16 +31,47 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
   async function load() {
     shelf.replaceChildren(waiting('Opening the library'));
     try {
-      await saver.settled();
-      const list = await api.listSeries(signal);
-      shelf.replaceChildren(list.length ? box(list, signal) : emptyBox(opener.start));
-      exportLink.hidden = !list.length;
+      await Promise.all([saver.settled(), discard.finish()]);
+      draw(await api.listSeries(signal), { entering: true });
     } catch (error) {
       if (signal.aborted || error.code === 'signed-out') return;
       shelf.replaceChildren(trouble(appMessage(error),
         h('button', { class: 'button', type: 'button', onclick: load }, 'Try again')));
     }
   }
+
+  function draw(list, { entering = false } = {}) {
+    shelf.replaceChildren(list.length ? box(list, signal, (series) => takeOff(series, list)) : emptyBox(opener.start));
+    shelf.classList.toggle('is-entering', entering);
+    exportLink.hidden = !list.length;
+  }
+
+  function takeOff(series, list) {
+    const undo = h('button', {
+      class: 'button', type: 'button',
+      onclick: () => {
+        if (!discard.undo()) return;
+        bar.remove();
+        draw(list);
+        shelf.querySelector(`[data-discard="${series.id}"]`)?.focus({ preventScroll: true });
+      },
+    }, 'Undo');
+    const bar = h('div', { class: 'undo' }, h('p', { role: 'status' }, `Removed ${series.title}`), undo);
+    note.textContent = '';
+    discard.start(series.id, (error) => {
+      bar.remove();
+      if (!error || signal.aborted || error.status === 404) return;
+      note.textContent = `${series.title} was not removed. ${appMessage(error).what}`;
+      load();
+    });
+    draw(list.filter(({ id }) => id !== series.id));
+    root.append(bar);
+    undo.focus({ preventScroll: true });
+  }
+  signal.addEventListener('abort', () => discard.finish());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') discard.finish();
+  }, { signal });
 
   function footer() {
     const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: bringIn });
@@ -118,7 +152,7 @@ function buildOpener({ signal, navigate }) {
   help.append(hint());
 
   const node = h('form', { class: 'opener', novalidate: true, onsubmit: submit },
-    h('h1', null, h('label', { for: 'link' }, 'Paste a link to start reading')),
+    h('h1', null, h('label', { for: 'link' }, cutout('Paste a link'), h('span', null, 'to start reading'))),
     h('div', { class: 'field-row' }, input, button),
     help);
 
@@ -150,6 +184,7 @@ function buildOpener({ signal, navigate }) {
     help.replaceChildren(step);
     busy(true);
     try {
+      await discard.finish(); // it may be this very series
       const path = await openPasted(text, {
         api,
         extract,
@@ -177,15 +212,21 @@ function buildOpener({ signal, navigate }) {
 
 /* The shelf */
 
-function box(list, signal) {
+function box(list, signal, takeOff) {
   const [first, ...rest] = list;
   const updates = [];
   const node = h('ul', { class: `box ${rest.length >= 4 ? 'box-full' : 'box-few'}` },
-    h('li', { class: 'front' }, front(first, updates)),
-    rest.map((series) => h('li', { class: 'slot' }, slot(series, updates))));
+    h('li', { class: 'front' }, front(first, updates), discardButton(first, takeOff)),
+    rest.map((series) => h('li', { class: 'slot' }, slot(series, updates, takeOff))));
+  [...node.children].forEach((item, i) => item.style.setProperty('--i', String(i)));
   fillIn(list, updates, signal);
   return node;
 }
+
+const discardButton = (series, takeOff) => h('button', {
+  class: 'discard', type: 'button', 'data-discard': series.id,
+  'aria-label': `Remove ${series.title}`, title: 'Remove', onclick: () => takeOff(series),
+}, crossIcon());
 
 function front(series, updates) {
   const chapter = h('p', { class: 'front-chapter' });
@@ -213,7 +254,7 @@ function front(series, updates) {
   });
 }
 
-function slot(series, updates) {
+function slot(series, updates, takeOff) {
   const action = h('span', { class: 'wall-action' });
   const place = h('span', { class: 'wall-place' });
   const bar = meter(0);
@@ -229,9 +270,11 @@ function slot(series, updates) {
   show(details.get(series.id));
   updates.push(show);
   return [
-    h('a', { class: 'slot-divider', href: seriesPath(series.id), title: series.title },
-      h('h2', { class: 'tab' }, h('span', null, series.title)),
-      h('div', { class: 'slot-card' }, cover(series))),
+    h('div', { class: 'slot-poster' },
+      h('a', { class: 'slot-divider', href: seriesPath(series.id), title: series.title },
+        h('h2', { class: 'tab' }, h('span', null, series.title)),
+        h('div', { class: 'slot-card' }, cover(series))),
+      discardButton(series, takeOff)),
     wall,
   ];
 }

@@ -1,25 +1,29 @@
-/* Panel Reader: a dark reading room. Ink ground, cardboard dividers, and the printer's process
-   colours used by meaning: cyan is what you can act on, yellow is how far you have read,
-   magenta is trouble. */
+/* Panel Reader: a heist planned in a deco theatre. Black and red cut paper, with parchment,
+   brass and verdigris. Colours by meaning: red is what you can act on, brass is how far you
+   have read, verdigris is where the keyboard is, orange is trouble. */
+@font-face { font-family: "Anton"; src: url("/fonts/anton.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
 @font-face { font-family: "Barlow Condensed"; src: url("/fonts/barlow-condensed-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Barlow"; src: url("/fonts/barlow-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Barlow"; src: url("/fonts/barlow-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 
 :root {
   color-scheme: dark;
-  --ink: #14161b;
-  --ink-raised: #1d2027;
-  --ink-line: #30343e;
-  --paper: #eceae4;
-  --paper-dim: #a3a5ad;
-  --board: #c4a77d;
-  --board-shade: #8d7552;
-  --cyan: #4fbde8;
-  --yellow: #f2c53d;
-  --magenta: #f0609e;
-  --page-ground: #0b0c0f;
+  --ink: #0e0b0d;
+  --ink-raised: #1c1618;
+  --ink-line: #46383c;
+  --paper: #f4ead6;
+  --paper-dim: #b8ab9b;
+  --slab: #c4122e;
+  --slab-deep: #8f0b20;
+  --act: #ff3b4e;
+  --gold: #e8b04a;
+  --teal: #5cc9b5;
+  --teal-deep: #17393a;
+  --trouble: #ff9a4d;
+  --page-ground: #070506;
 
-  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --display: "Anton", "Barlow Condensed", "Arial Narrow", sans-serif;
+  --condensed: "Barlow Condensed", "Arial Narrow", sans-serif;
   --text: "Barlow", system-ui, sans-serif;
 
   --size-s: 0.875rem;
@@ -31,7 +35,9 @@
   --gap-1: 0.25rem; --gap-2: 0.5rem; --gap-3: 0.75rem; --gap-4: 1rem;
   --gap-5: 1.5rem; --gap-6: 2.5rem; --gap-7: 4rem;
 
-  --radius: 3px;
+  --radius: 0;
   --tap: 44px;
   --turn: 260ms cubic-bezier(0.25, 0.7, 0.3, 1);
+  --snap: 180ms cubic-bezier(0.2, 0.9, 0.2, 1);
+  --lean: -10deg;
 }

@@ -39,6 +39,7 @@ const icon = (path) => svg('svg', { class: 'icon', viewBox: '0 0 16 16', 'aria-h
 export const checkIcon = () => icon('M3 8.5 6.5 12 13 4.5');
 export const outIcon = () => icon('M6 3.5H3.5v9h9V10M9 3.5h3.5V7M12.5 3.5 7.5 8.5');
 export const chevronIcon = () => icon('M4 6l4 4 4-4');
+export const crossIcon = () => icon('M4 4l8 8M12 4l-8 8');
 
 /** How far read, as a bar. The same fact is always given in words beside it. */
 export function meter(fraction) {
@@ -77,4 +78,22 @@ export function wakingText(node, stillWaiting) {
   setTimeout(() => {
     if (stillWaiting()) node.textContent = 'Waking the server. This can take a minute.';
   }, 3000);
+}
+
+/** Words in letters cut from different pages. Read aloud as plain words. */
+export function cutout(text) {
+  let i = 0;
+  const letter = (char) => {
+    const node = h('span', { class: `cutout-letter cutout-${[0, 2, 1, 0, 3, 2, 0, 4][i % 8]}` }, char);
+    node.style.setProperty('--tilt', `${[-5, 3, -2, 6, -3, 2, -6, 4, 1][i % 9]}deg`);
+    node.style.setProperty('--drop', `${[0, 0.06, -0.05, 0.03, -0.03][i % 5]}em`);
+    node.style.setProperty('--i', String(i));
+    i += 1;
+    return node;
+  };
+  return [
+    h('span', { class: 'unseen' }, text),
+    h('span', { class: 'cutout', 'aria-hidden': 'true' },
+      text.split(' ').map((word) => h('span', { class: 'cutout-word' }, [...word].map(letter)))),
+  ];
 }

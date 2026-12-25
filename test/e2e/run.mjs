@@ -107,6 +107,34 @@ async function paste(page, base, link) {
 }
 
 const scenarios = {
+  async 'a series is taken off the shelf, brought back, and taken off for good'() {
+    const server = await startServer();
+    const { page, problems, context } = await visit({ ...devices['iPhone 13'], defaultBrowserType: undefined });
+    const first = page.getByRole('button', { name: /^Remove / });
+    const listed = () => page.evaluate(async () => (await (await fetch('/api/series')).json()).series.length);
+    try {
+      await paste(page, server.base, chapterOne);
+      await page.locator('.reader img').first().waitFor();
+      await page.goto(`${server.base}/`);
+      await first.click();
+      await page.getByText('Nothing filed yet').waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, 'removed-undo');
+      assert.equal(await listed(), 1, 'the server is not told yet');
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await page.getByText('Continue').first().waitFor();
+      await first.click();
+      await page.getByText('Nothing filed yet').waitFor();
+      const told = page.waitForResponse((response) => response.request().method() === 'DELETE');
+      await page.goto(`${server.base}/nowhere`);       // leaving makes it final
+      await told.catch(() => {});
+      await page.goto(`${server.base}/`);
+      await page.getByText('Nothing filed yet').waitFor();
+      assert.equal(await listed(), 0);
+      assert.deepEqual(problems, []);
+    } finally { await context.close(); await server.stop(); }
+  },
+
   async 'a chapter link opens a right-to-left spread and is remembered'() {
     const server = await startServer();
     const { page, problems, context } = await visit({ viewport: { width: 1440, height: 900 } });
