@@ -18,8 +18,9 @@ export class RestoreError extends Error {
   }
 }
 
-const holdsSeries = (copy) => Boolean(copy?.data?.series?.length);
-const applyAll = (changes, series) => changes.reduce((list, apply) => apply(list), series);
+const holdsSomething = (copy) => Boolean(copy?.data?.series?.length || copy?.data?.removed?.length);
+const applyAll = (changes, data) => changes.reduce((result, apply) => apply(result), data);
+const newestFirst = (a, b) => (a.updatedAt < b.updatedAt ? 1 : -1);
 
 /** The exported series, with progress this device kept but could never deliver put back in. */
 function withUndelivered(exported, copied) {
@@ -31,20 +32,21 @@ function withUndelivered(exported, copied) {
     });
     if (!newer.length) return series;
     const others = series.progress.filter(({ chapterUrl }) => !newer.some((entry) => entry.chapterUrl === chapterUrl));
-    const progress = [...newer, ...others].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    const progress = [...newer, ...others].sort(newestFirst);
     return { ...series, progress, last: progress[0], lastReadAt: progress[0].updatedAt };
   });
 }
 
-const emptyLibrary = () => ({ version: 1, series: [] });
+const emptyLibrary = () => ({ version: 1, series: [], removed: [] });
 
 /**
  * @param {object} parts
  * @param {(path:string, options?:object) => Promise<Response>} parts.request plain request, no restoring
  * @param {{read:()=>Promise<object|null>, update:(change:(copy:object|null)=>object|null)=>Promise<void>}} parts.store
  *   `update` reads, changes and writes in one transaction, so two tabs do not undo each other
+ * @param {() => string} parts.time now, by the server's clock
  */
-export function createBackup({ request, store, now = Date.now, later = setTimeout }) {
+export function createBackup({ request, store, time, later = setTimeout }) {
   let library = null;     // the server this device's copy belongs to, once known
   let restores = 0;       // goes up with every restore, so older answers can be told apart
   let adopting = null;
@@ -75,7 +77,7 @@ export function createBackup({ request, store, now = Date.now, later = setTimeou
         if (repeatable) throw new RestoreError(error);
         return response;
       }
-      if (!complete) refresh();
+      if (!complete && !exporting) refresh();
       if (!restored || !repeatable) return response;
       if (tries === TRIES) throw new RestoreError();
     }
@@ -98,7 +100,7 @@ export function createBackup({ request, store, now = Date.now, later = setTimeou
       // Either the first answer of this visit, or another tab has just restored this server.
       if (library) restores += 1;
       library = id;
-    } else if (holdsSeries(copy)) {
+    } else if (holdsSomething(copy)) {
       const response = await request('/api/import', { method: 'POST', body: copy.data });
       if (!response.ok) throw new Error(`import answered ${response.status}`);
       const at = response.headers.get('x-library') ?? id;
@@ -106,7 +108,7 @@ export function createBackup({ request, store, now = Date.now, later = setTimeou
       library = at;
       restores += 1;
     } else {
-      await keep((latest) => (holdsSeries(latest) ? latest : { library: id, data: emptyLibrary() }));
+      await keep((latest) => (holdsSomething(latest) ? latest : { library: id, data: emptyLibrary() }));
       library = id;
     }
     complete = false;
@@ -119,6 +121,7 @@ export function createBackup({ request, store, now = Date.now, later = setTimeou
       return;
     }
     const from = library;
+    complete = false;
     exporting = { missed: [...changes], again: false };
     try {
       const response = await request('/api/export');
@@ -130,9 +133,9 @@ export function createBackup({ request, store, now = Date.now, later = setTimeou
         if (undelivered.length) {
           await request('/api/import', { method: 'POST', body: { ...data, series: undelivered } });
         }
-        const series = applyAll(exporting.missed, whole);
+        const kept = applyAll(exporting.missed, { ...data, series: whole });
         await store.update((latest) =>
-          (latest?.library === from && library === from ? { library: from, data: { ...data, series } } : latest));
+          (latest?.library === from && library === from ? { library: from, data: kept } : latest));
         complete = true;
       }
     } catch {
@@ -157,7 +160,18 @@ export function createBackup({ request, store, now = Date.now, later = setTimeou
     if (!changes.length) return;
     const batch = changes;
     changes = [];
-    await keep((copy) => copy && { ...copy, data: { ...copy.data, series: applyAll(batch, copy.data.series) } });
+    let missing = false;
+    await keep((copy) => {
+      missing = !copy;
+      return copy && { ...copy, data: applyAll(batch, copy.data) };
+    });
+    // Another tab signed out and took the copy along. The next answer starts a new one.
+    if (missing) restart();
+  }
+
+  function restart() {
+    library = null;
+    complete = false;
   }
 
   /** Storage may be full or switched off. Reading goes on without a copy then. */
@@ -169,36 +183,42 @@ export function createBackup({ request, store, now = Date.now, later = setTimeou
     refresh,
     /** Writes what is still waiting, for when the page is being hidden. */
     write,
+    /** After signing in, when another tab may have deleted the copy. */
+    restart,
 
     saved(series) {
-      return change((list) => [series, ...list.filter(({ id }) => id !== series.id)]);
+      return change((data) => ({ ...data, series: [series, ...data.series.filter(({ id }) => id !== series.id)] }));
     },
     removed(seriesId) {
-      return change((list) => list.filter(({ id }) => id !== String(seriesId)));
+      const removedAt = time();
+      return change((data) => {
+        const gone = data.series.find(({ id }) => id === String(seriesId));
+        if (!gone) return data;
+        return {
+          ...data,
+          series: data.series.filter((series) => series !== gone),
+          removed: [{ sourceUrl: gone.sourceUrl, removedAt }, ...data.removed ?? []],
+        };
+      });
     },
     /** Kept before the server has it: a page closed on a wiped server has no other record. */
-    progressed(seriesId, { chapterUrl, page, pageCount }) {
-      const updatedAt = new Date(now()).toISOString();
-      return change((list) => list.map((series) => {
+    progressed(seriesId, { chapterUrl, page, pageCount, updatedAt }) {
+      return change((data) => ({ ...data, series: data.series.map((series) => {
         if (series.id !== String(seriesId)) return series;
         const known = series.progress.find((entry) => entry.chapterUrl === chapterUrl);
+        if (known && known.updatedAt >= updatedAt) return series; // a late retry
         const entry = {
           chapterUrl, page, pageCount, finished: Boolean(known?.finished) || page === pageCount - 1, updatedAt,
         };
-        return {
-          ...series,
-          last: entry,
-          lastReadAt: updatedAt,
-          progress: [entry, ...series.progress.filter((other) => other !== known)],
-        };
-      }), PROGRESS_PAUSE);
+        const progress = [entry, ...series.progress.filter((other) => other !== known)].sort(newestFirst);
+        return { ...series, progress, last: progress[0], lastReadAt: progress[0].updatedAt };
+      }) }), PROGRESS_PAUSE);
     },
 
     /** For signing out: nothing about the library stays on this device. */
     async forget() {
       changes = [];
-      library = null;
-      complete = false;
+      restart();
       await store.update(() => null);
     },
   };

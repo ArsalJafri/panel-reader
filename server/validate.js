@@ -21,8 +21,8 @@ function list(value, check) {
 }
 
 function text(value) {
-  ensure(typeof value === 'string' && value.length <= maxText);
-  return value.trim();
+  ensure(typeof value === 'string' && !value.includes('\0'));
+  return value.slice(0, maxText).trim();
 }
 
 function title(value) {
@@ -35,6 +35,7 @@ function link(value) {
   ensure(typeof value === 'string' && value.length <= maxUrl);
   const url = URL.parse(value);
   ensure(url && /^https?:$/.test(url.protocol) && !url.username && !url.password);
+  ensure(url.href.length <= maxUrl); // encoding makes it longer, and an export must import again
   return url.href;
 }
 
@@ -99,20 +100,30 @@ export function seriesPatch(value) {
 export function progress(value) {
   const input = object(value);
   const pageCount = integer(input.pageCount, 1, maxPages);
-  return { chapterUrl: link(input.chapterUrl), page: integer(input.page, 0, pageCount - 1), pageCount };
+  return {
+    chapterUrl: link(input.chapterUrl),
+    page: integer(input.page, 0, pageCount - 1),
+    pageCount,
+    updatedAt: optional(time)(input.updatedAt),
+  };
 }
 
 /** The whole file is checked before anything is stored, so a bad one changes nothing. */
 export function library(value) {
   const input = object(value);
   ensure(input.version === 1);
-  return list(input.series, (item) => ({
+  const series = list(input.series, (item) => ({
     ...newSeries(item),
     addedAt: time(item.addedAt),
+    changedAt: time(item.changedAt ?? item.addedAt),
     lastReadAt: optional(time)(item.lastReadAt),
     progress: list(item.progress, (entry) => {
       const { finished, updatedAt } = object(entry);
       return { ...progress(entry), finished: oneOf(true, false)(finished), updatedAt: time(updatedAt) };
     }),
   }));
+  const removed = list(input.removed ?? [], (item) => ({
+    sourceUrl: link(object(item).sourceUrl), removedAt: time(item.removedAt),
+  }));
+  return { series, removed };
 }

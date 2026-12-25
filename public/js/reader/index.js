@@ -31,8 +31,9 @@ export function createReader(root, options) {
     offset: series.offset ? 1 : 0,
   };
   // A series nobody has read yet may have been filed under the wrong layout, since image
-  // shapes are only certain once loaded. Judged once, and never against the reader's choice.
-  let judgeLayout = settings.mode === 'spread' && series.progress?.length === 0;
+  // shapes are only certain once loaded. Judged once, and never when its settings were changed.
+  let judgeLayout = settings.mode === 'spread' && series.progress?.length === 0
+    && series.changedAt === series.addedAt;
   let visit = 0; // goes up with every chapter opened, so late answers can tell they are late
   let chapter = null; // {url, label, links, store}, only once its pages are known
   let opening = null; // {url, label, links} meanwhile

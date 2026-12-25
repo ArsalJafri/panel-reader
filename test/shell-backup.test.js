@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBackup, RestoreError } from '../public/js/backup.js';
+import { createClock } from '../public/js/clock.js';
 
 const entry = (page, updatedAt = '2026-01-01T00:00:00.000Z') =>
   ({ chapterUrl: 'https://a.example/1', page, pageCount: 20, finished: false, updatedAt });
@@ -57,7 +58,7 @@ function fakeStore(copy = null) {
   return store;
 }
 const copyOf = (library, ...series) => ({ library, data: { version: 1, series } });
-const setUp = (server, store) => createBackup({ request: server.request, store, now: () => Date.UTC(2026, 5, 1) });
+const setUp = (server, store) => createBackup({ request: server.request, store, time: () => '2026-06-01T00:00:00.000Z' });
 const titles = async (response) => (await response.json()).series.map(({ title }) => title);
 const idsIn = (store) => store.copy.data.series.map(({ id }) => id);
 
@@ -161,12 +162,12 @@ test('progress goes into the copy, before the server has it', async () => {
   const backup = setUp(server, store);
   await backup.send('/api/series');
   await pause(); await pause();
-  backup.progressed('one', { chapterUrl: 'https://a.example/1', page: 19, pageCount: 20 });
+  backup.progressed('one', { chapterUrl: 'https://a.example/1', page: 19, pageCount: 20, updatedAt: '2026-06-01T00:00:00.000Z' });
   await backup.write();
   const [one] = store.copy.data.series;
   assert.equal(one.progress.length, 1);
   assert.deepEqual([one.last.page, one.last.finished, one.last.updatedAt], [19, true, '2026-06-01T00:00:00.000Z']);
-  backup.progressed('one', { chapterUrl: 'https://a.example/1', page: 2, pageCount: 20 });
+  backup.progressed('one', { chapterUrl: 'https://a.example/1', page: 2, pageCount: 20, updatedAt: '2026-06-01T00:00:01.000Z' });
   await backup.write();
   assert.equal(store.copy.data.series[0].last.finished, true);
 });
@@ -189,7 +190,7 @@ test('a change made while an export is on its way is kept', async () => {
   const store = fakeStore();
   const backup = setUp(server, store);
   await backup.send('/api/series');
-  backup.progressed('one', { ...entry(9) });
+  backup.progressed('one', entry(9, '2026-06-01T00:00:00.000Z'));
   await pause(); await pause();
   await backup.write();
   assert.equal(store.copy.data.series[0].last.page, 9);
@@ -270,4 +271,70 @@ test('older progress in the copy gives way to the server, and a removed series s
   assert.equal(store.copy.data.series[0].progress[0].page, 12);
   assert.deepEqual(idsIn(store), ['one']);
   assert.equal(server.imports(), 0);
+});
+
+test('a tab whose copy was deleted by another tab signing out makes a new one', async () => {
+  const server = fakeServer('first', [oneSeries()]);
+  const store = fakeStore();
+  const backup = setUp(server, store);
+  await backup.send('/api/series');
+  await pause(); await pause();
+  store.copy = null;
+  backup.restart();
+  await backup.send('/api/series');
+  await pause(); await pause();
+  assert.deepEqual(idsIn(store), ['one']);
+
+  store.copy = null;                       // and also without signing in again
+  await backup.saved(oneSeries('two'));
+  await backup.send('/api/series');
+  await pause(); await pause();
+  assert.deepEqual(idsIn(store), ['one']);
+});
+
+test('a late retry does not replace newer reading in the copy', async () => {
+  const server = fakeServer('first', [oneSeries('one', entry(12, '2026-02-01T00:00:00.000Z'))]);
+  const store = fakeStore();
+  const backup = setUp(server, store);
+  await backup.send('/api/series');
+  await pause(); await pause();
+  backup.progressed('one', entry(3));
+  await backup.write();
+  assert.equal(store.copy.data.series[0].last.page, 12);
+});
+
+test('an export that failed is asked for again', async () => {
+  const server = fakeServer('first', [oneSeries()]);
+  const store = fakeStore();
+  let failing = false;
+  const backup = createBackup({
+    store,
+    time: () => '2026-06-01T00:00:00.000Z',
+    request: (path, options) => {
+      if (failing && path === '/api/export') throw new Error('offline');
+      return server.request(path, options);
+    },
+  });
+  await backup.send('/api/series');
+  await pause(); await pause();
+  server.series.push(oneSeries('imported'));
+  failing = true;
+  await backup.refresh();
+  failing = false;
+  await backup.send('/api/series');
+  await pause(); await pause();
+  assert.deepEqual(idsIn(store), ['one', 'imported']);
+});
+
+test('the time follows the server, whatever this device thinks', () => {
+  let device = Date.UTC(2026, 0, 1, 12);
+  const clock = createClock(() => device);
+  clock.hear('Thu, 01 Jan 2026 11:00:00 GMT');
+  assert.equal(clock.time(), '2026-01-01T11:00:00.500Z');
+  assert.equal(clock.time(), '2026-01-01T11:00:00.501Z');
+  device += 60_000;
+  clock.hear('Thu, 01 Jan 2026 11:01:01 GMT');   // within a second or two is only rounding
+  assert.equal(clock.time(), '2026-01-01T11:01:00.500Z');
+  clock.hear(null);
+  assert.equal(clock.time(), '2026-01-01T11:01:00.501Z');
 });

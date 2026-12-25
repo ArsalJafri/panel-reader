@@ -1,5 +1,6 @@
 /** Everything that talks to the server. The only file that calls fetch. */
 import { createBackup, deviceStore } from './backup.js';
+import { createClock } from './clock.js';
 
 export class ApiError extends Error {
   /** @param {string} code the server's error code, or 'offline' / 'server-error' / 'signed-out' */
@@ -26,7 +27,11 @@ const WAKING = 90_000;   // a sleeping free server takes about a minute to answe
 const SLOW = 3000;
 const PAUSE = 2000;
 
-const backup = createBackup({ request, store: deviceStore() });
+const clock = createClock();
+/** Now, by the server's clock. */
+export const { time } = clock;
+
+const backup = createBackup({ request, store: deviceStore(), time });
 
 /**
  * One request, and for reads as many as a waking server needs: its host answers 502 to 504, or
@@ -51,6 +56,7 @@ async function request(path, { method = 'GET', body, signal, keepalive } = {}) {
       const waited = Date.now() - started > SLOW;
       if (!waited || !mayRepeat() || globalThis.navigator?.onLine === false) throw new ApiError('offline');
     }
+    clock.hear(response?.headers.get('date'));
     if (response && !(isGateway(response) && mayRepeat())) return response;
     await new Promise((done) => { setTimeout(done, PAUSE); });
     signal?.throwIfAborted();
@@ -75,8 +81,10 @@ async function send(path, { quiet, ...options } = {}) {
 
 const json = async (path, options) => (await send(path, options)).json();
 
-export const signIn = (passcode) =>
-  send('/api/session', { method: 'POST', body: { passcode }, quiet: true });
+export async function signIn(passcode) {
+  await send('/api/session', { method: 'POST', body: { passcode }, quiet: true });
+  backup.restart();
+}
 /** Also forgets this device's copy, since the device may be shared. */
 export async function signOut() {
   await send('/api/session', { method: 'DELETE', quiet: true });
@@ -108,6 +116,8 @@ export const listSeries = async (signal) => (await json('/api/series', { signal 
 export const getSeries = (id, signal) => json(seriesUrl(id), { signal });
 
 export async function saveSeries(series, signal) {
+  // Asks the browser not to clear this device's copy when it runs short of space.
+  globalThis.navigator?.storage?.persist?.().catch(() => {});
   const saved = await json('/api/series', { method: 'POST', body: series, signal });
   backup.saved(saved);
   return saved;
@@ -133,6 +143,8 @@ export async function importLibrary(text) {
 /** keepalive lets the last save outlive the page; quiet because it must never interrupt reading. */
 export function putProgress(id, progress) {
   backup.progressed(id, progress);
+  // Sent while the page is being hidden, there may be no later moment to write it.
+  if (globalThis.document?.visibilityState === 'hidden') backup.write();
   return send(`${seriesUrl(id)}/progress`, { method: 'PUT', body: progress, keepalive: true, quiet: true });
 }
 

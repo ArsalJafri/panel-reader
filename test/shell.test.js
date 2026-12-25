@@ -168,20 +168,21 @@ test('an opened chapter is always in the saved list', () => {
   assert.deepEqual(saved.chapters, [chapter(1)]);
 });
 
-test('failed progress is sent again, and the newest is sent last', async () => {
+test('failed progress is sent again with the time it was read', async () => {
   const sent = [];
   let online = false;
+  let clock = 0;
   const saver = createSaver(async (id, entry) => {
     if (!online) throw new Error('offline');
-    sent.push(entry.chapterUrl);
-  });
+    sent.push([entry.chapterUrl, entry.updatedAt]);
+  }, () => `time ${clock += 1}`);
   await saver.save('7', progress(1, 19));
   await saver.save('7', progress(2, 0));
   online = true;
   await saver.save('7', progress(2, 1));
-  assert.deepEqual(sent, [link(2), link(1), link(2)]);
+  assert.deepEqual(sent, [[link(2), 'time 3'], [link(1), 'time 1']]);
   await saver.retry();
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 2);
 });
 
 test('a finished chapter being read again resumes inside it', () => {

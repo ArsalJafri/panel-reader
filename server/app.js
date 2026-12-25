@@ -116,13 +116,13 @@ export function createApp({
     },
     'GET /api/export': ({ res }) => {
       const day = new Date().toISOString().slice(0, 10);
-      sendJson(res, 200, { version: 1, series: store.exportAll() }, {
+      sendJson(res, 200, { version: 1, ...store.exportAll() }, {
         'content-disposition': `attachment; filename="panel-reader-${day}.json"`,
       });
     },
     'POST /api/import': async ({ req, res }) => {
-      const list = validate.library(await readJson(req, bodyLimits.import));
-      sendJson(res, 200, { imported: store.importAll(list) });
+      const library = validate.library(await readJson(req, bodyLimits.import));
+      sendJson(res, 200, { imported: store.importAll(library) });
     },
   };
 

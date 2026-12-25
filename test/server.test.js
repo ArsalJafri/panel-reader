@@ -127,9 +127,10 @@ test('wrong guesses are slowed down whatever address they claim', async (t) => {
   for (let i = 0; i < 10; i += 1) {
     await fails(await signIn('nope', { 'x-forwarded-for': `1.2.3.${i}` }), 401, 'wrong-passcode');
   }
-  const slowed = await signIn(passcode, { 'x-forwarded-for': '9.9.9.9' });
+  const slowed = await signIn('nope', { 'x-forwarded-for': '9.9.9.9' });
   assert.ok(Number(slowed.headers.get('retry-after')) >= 1);
   await fails(slowed, 429, 'slow-down');
+  assert.equal((await signIn(passcode)).status, 200, 'a stranger guessing must not keep the owner out');
   assert.equal((await call('GET', '/api/session')).status, 200);
 });
 
@@ -191,8 +192,8 @@ test('page size is limited, also after unpacking', async (t) => {
     else if (req.url === '/fits') res.end(tooBig.subarray(1));
     else res.end(tooBig);
   });
-  await fails(await page(`${site}/plain`), 502, 'unreachable');
-  await fails(await page(`${site}/bomb`), 502, 'unreachable');
+  await fails(await page(`${site}/plain`), 424, 'unreachable');
+  await fails(await page(`${site}/bomb`), 424, 'unreachable');
   assert.equal((await page(`${site}/fits`)).status, 200);
 });
 
@@ -205,7 +206,7 @@ test('answers from the site become the agreed errors', async (t) => {
   });
   for (const status of [404, 410]) await fails(await page(`${site}/${status}`), 404, 'not-found');
   for (const status of [401, 403, 429, 503]) await fails(await page(`${site}/${status}`), 403, 'blocked');
-  for (const path of ['500', 'hangup', 'cut']) await fails(await page(`${site}/${path}`), 502, 'unreachable');
+  for (const path of ['500', 'hangup', 'cut']) await fails(await page(`${site}/${path}`), 424, 'unreachable');
   await fails(await page(`${site}/pdf`), 400, 'bad-link');
 });
 
@@ -216,9 +217,9 @@ test('a silent or endless site is given up on', async (t) => {
       res.on('close', () => clearInterval(timer));
     }
   }, { timeoutMs: 200 });
-  await fails(await page(`${site}/silent`), 502, 'unreachable');
-  await fails(await page(`${site}/drip`), 502, 'unreachable');
-  await fails(await image(`${site}/silent`), 502, 'unreachable');
+  await fails(await page(`${site}/silent`), 424, 'unreachable');
+  await fails(await page(`${site}/drip`), 424, 'unreachable');
+  await fails(await image(`${site}/silent`), 424, 'unreachable');
 });
 
 // Private networks
@@ -261,7 +262,7 @@ test('names are refused when any of their addresses is private', async (t) => {
     },
   });
   for (const host of Object.keys(answers)) await fails(await page(`https://${host}/`), 400, 'bad-link');
-  await fails(await page('https://missing.test/'), 502, 'unreachable');
+  await fails(await page('https://missing.test/'), 424, 'unreachable');
   assert.equal(hops.length, 0);
 });
 
@@ -304,7 +305,7 @@ test('five redirects are followed, a sixth is not', async (t) => {
     else res.end('done');
   });
   assert.equal(await (await page(`${site}/5`)).text(), 'done');
-  await fails(await page(`${site}/6`), 502, 'unreachable');
+  await fails(await page(`${site}/6`), 424, 'unreachable');
 });
 
 test('a redirect to an unescaped UTF-8 path is understood', async (t) => {
@@ -352,7 +353,7 @@ test('only real images pass, judged by their bytes', async (t) => {
     assert.equal(response.status, 200, type);
     assert.equal(response.headers.get('content-type'), type);
   }
-  for (const name of Object.keys(bad)) await fails(await image(`${site}/${name}`), 502, 'unreachable');
+  for (const name of Object.keys(bad)) await fails(await image(`${site}/${name}`), 424, 'unreachable');
 });
 
 test('image size is limited, announced or not', async (t) => {
@@ -362,7 +363,7 @@ test('image size is limited, announced or not', async (t) => {
     res.write(png);
     res.end(Buffer.alloc(limit + 1 - png.length));
   });
-  await fails(await image(`${site}/announced`), 502, 'unreachable');
+  await fails(await image(`${site}/announced`), 424, 'unreachable');
   const response = await image(`${site}/unannounced`);
   await assert.rejects(response.arrayBuffer());
 });
@@ -397,7 +398,7 @@ test('a series is created, refreshed, changed and deleted', async (t) => {
   assert.equal(created.status, 201);
   const series = await created.json();
   assert.deepEqual(series, {
-    ...newSeries(), id: series.id, offset: 0, chapterCount: 2, addedAt: series.addedAt,
+    ...newSeries(), id: series.id, offset: 0, chapterCount: 2, addedAt: series.addedAt, changedAt: series.addedAt,
     lastReadAt: null, last: null, progress: [],
   });
   const path = `/api/series/${series.id}`;
@@ -463,7 +464,7 @@ test('bad input is refused', async (t) => {
   const { id } = await (await call('POST', '/api/series', newSeries())).json();
   const bad = (method, path, body) => call(method, path, body).then((r) => fails(r, 400, 'bad-request'));
   for (const extra of [
-    { sourceUrl: 'javascript:alert(1)' }, { sourceUrl: 5 }, { title: '' }, { title: 'x'.repeat(1001) }, { title: null },
+    { sourceUrl: 'javascript:alert(1)' }, { sourceUrl: 5 }, { title: '' }, { title: 'a\0b' }, { sourceUrl: `https://a.test/${'\u00e9'.repeat(1000)}` }, { title: null },
     { coverUrl: 'data:image/png,x' }, { mode: 'scroll' }, { direction: 'up' }, { offset: 2 }, { chapters: null },
     { chapters: [{ ...chapter(1), url: 'ftp://a.test' }] }, { chapters: [{ ...chapter(1), number: '1' }] },
     { chapters: Array.from({ length: 10_001 }, (_, i) => chapter(i)) },
@@ -622,4 +623,47 @@ test('the library id survives a restart and is not told to strangers', async (t)
   const idOf = async (app) => (await app.call('GET', '/api/session')).headers.get('x-library');
   assert.equal(await idOf(first), await idOf(second));
   assert.equal((await fetch(`${first.base}/api/session`)).headers.get('x-library'), null);
+});
+
+test('progress sent late does not replace newer reading', async (t) => {
+  const { call } = await start(t);
+  const { id } = await (await call('POST', '/api/series', newSeries())).json();
+  const put = (n, page, updatedAt) => call('PUT', `/api/series/${id}/progress`, { chapterUrl: chapter(n).url, page, pageCount: 20, updatedAt });
+  await put(1, 18, '2026-05-01T10:00:00.000Z');
+  await put(2, 4, '2026-05-01T11:00:00.000Z');
+  assert.equal((await put(1, 5, '2026-05-01T09:00:00.000Z')).status, 204);
+  const { last, progress, lastReadAt } = await (await call('GET', `/api/series/${id}`)).json();
+  assert.deepEqual([last.chapterUrl, last.page, lastReadAt], [chapter(2).url, 4, '2026-05-01T11:00:00.000Z']);
+  assert.equal(progress.find(({ chapterUrl }) => chapterUrl === chapter(1).url).page, 18);
+
+  await put(1, 7, '2999-01-01T00:00:00.000Z');
+  assert.ok((await (await call('GET', `/api/series/${id}`)).json()).last.updatedAt <= new Date(Date.now() + 1000).toISOString());
+});
+
+test('after a wipe an older device neither undoes settings nor brings back what was removed', async (t) => {
+  const before = await start(t);
+  const make = async (title) => (await (await before.call('POST', '/api/series', newSeries({ title, sourceUrl: `https://comics.test/${title}` }))).json()).id;
+  const [x, y] = [await make('x'), await make('y')];
+  const old = await (await before.call('GET', '/api/export')).json();
+  await before.call('DELETE', `/api/series/${x}`);
+  await before.call('PATCH', `/api/series/${y}`, { title: 'Better name', mode: 'strip' });
+  const recent = await (await before.call('GET', '/api/export')).json();
+
+  for (const order of [[old, recent], [recent, old]]) {
+    const after = await start(t);
+    for (const copy of order) assert.equal((await after.call('POST', '/api/import', copy)).status, 200);
+    const { series } = await (await after.call('GET', '/api/series')).json();
+    assert.deepEqual(series.map(({ title, mode }) => [title, mode]), [['Better name', 'strip']]);
+    const back = await (await after.call('POST', '/api/series', newSeries({ title: 'x', sourceUrl: 'https://comics.test/x' }))).json();
+    await after.call('POST', '/api/import', recent);
+    assert.equal((await after.call('GET', `/api/series/${back.id}`)).status, 200, 'adding it again counts');
+  }
+});
+
+test('whatever is accepted can be exported and imported again', async (t) => {
+  const { call } = await start(t);
+  const long = newSeries({ title: 't'.repeat(3000), chapters: [{ ...chapter(1), label: 'l'.repeat(3000) }] });
+  assert.equal((await call('POST', '/api/series', long)).status, 201);
+  const copy = await (await call('GET', '/api/export')).json();
+  assert.equal((await (await start(t)).call('POST', '/api/import', copy)).status, 200);
 });

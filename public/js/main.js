@@ -8,7 +8,7 @@ import { createSaver } from './views/progress.js';
 import { keyInHash, parseRoute } from './views/routes.js';
 
 const app = document.getElementById('app');
-const saver = createSaver(api.putProgress);
+const saver = createSaver(api.putProgress, api.time);
 const scrolls = new Map();
 
 let current = null;       // { controller, cleanup }

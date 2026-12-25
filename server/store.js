@@ -40,7 +40,14 @@ const migrations = [`
 `, `
   CREATE TABLE library (id TEXT NOT NULL) STRICT;
   INSERT INTO library VALUES (lower(hex(randomblob(8))));
+`, `
+  ALTER TABLE series ADD COLUMN changed_at TEXT NOT NULL DEFAULT '';
+  UPDATE series SET changed_at = added_at;
+  CREATE TABLE removed (source_url TEXT PRIMARY KEY, removed_at TEXT NOT NULL) STRICT;
 `];
+
+/** When anyone last did anything with a series, to weigh against its removal. */
+const lastActive = ({ addedAt, changedAt, lastReadAt }) => [addedAt, changedAt, lastReadAt ?? ''].sort().at(-1);
 
 const selectSummary = `
   SELECT s.*, (SELECT count(*) FROM chapters WHERE series_id = s.id) AS chapter_count,
@@ -67,6 +74,7 @@ const toSummary = (row) => ({
   offset: row.offset,
   chapterCount: row.chapter_count,
   addedAt: row.added_at,
+  changedAt: row.changed_at,
   lastReadAt: row.last_read_at,
   last: row.chapter_url === null ? null : toProgress(row),
 });
@@ -97,23 +105,23 @@ export function openStore(dataDir) {
     one: db.prepare(`${selectSummary} WHERE s.id = ?`),
     idBySource: db.prepare('SELECT id FROM series WHERE source_url = ?'),
     insert: db.prepare(`INSERT INTO series
-      (id, source_url, title, cover_url, mode, direction, "offset", added_at, last_read_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      (id, source_url, title, cover_url, mode, direction, "offset", added_at, changed_at, last_read_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     refresh: db.prepare('UPDATE series SET cover_url = coalesce(?, cover_url) WHERE id = ?'),
     settings: db.prepare(`UPDATE series
-      SET title = ?, cover_url = ?, mode = ?, direction = ?, "offset" = ? WHERE id = ?`),
-    mergeTimes: db.prepare(`UPDATE series SET added_at = min(added_at, ?),
+      SET title = ?, cover_url = ?, mode = ?, direction = ?, "offset" = ?, changed_at = ? WHERE id = ?`),
+    mergeTimes: db.prepare(`UPDATE series SET added_at = max(added_at, ?),
       last_read_at = nullif(max(coalesce(last_read_at, ''), coalesce(?, '')), '') WHERE id = ?`),
-    touch: db.prepare('UPDATE series SET last_read_at = ? WHERE id = ?'),
+    touch: db.prepare(`UPDATE series SET last_read_at = max(coalesce(last_read_at, ''), ?) WHERE id = ?`),
     remove: db.prepare('DELETE FROM series WHERE id = ?'),
     chapters: db.prepare('SELECT url, label, number FROM chapters WHERE series_id = ? ORDER BY position'),
     clearChapters: db.prepare('DELETE FROM chapters WHERE series_id = ?'),
     addChapter: db.prepare('INSERT INTO chapters (series_id, position, url, label, number) VALUES (?, ?, ?, ?, ?)'),
     progress: db.prepare('SELECT * FROM progress WHERE series_id = ? ORDER BY updated_at DESC, rowid'),
-    saveProgress: db.prepare(`INSERT INTO progress
-      (series_id, chapter_url, page, page_count, finished, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT DO UPDATE SET page = excluded.page, page_count = excluded.page_count,
-        finished = max(finished, excluded.finished), updated_at = excluded.updated_at`),
+    removals: db.prepare('SELECT source_url, removed_at FROM removed ORDER BY removed_at DESC LIMIT 5000'),
+    removalOf: db.prepare('SELECT removed_at FROM removed WHERE source_url = ?'),
+    noteRemoval: db.prepare(`INSERT INTO removed (source_url, removed_at) VALUES (?, ?)
+      ON CONFLICT DO UPDATE SET removed_at = max(removed_at, excluded.removed_at)`),
     mergeProgress: db.prepare(`INSERT INTO progress
       (series_id, chapter_url, page, page_count, finished, updated_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET
@@ -147,10 +155,10 @@ export function openStore(dataDir) {
     chapters.forEach(({ url, label, number }, i) => sql.addChapter.run(id, i, url, label, number));
   }
 
-  function insert(series, addedAt, lastReadAt) {
+  function insert(series, { addedAt, changedAt, lastReadAt }) {
     const id = idFor(series.sourceUrl);
     sql.insert.run(id, series.sourceUrl, series.title, series.coverUrl, series.mode,
-      series.direction, series.offset, addedAt, lastReadAt);
+      series.direction, series.offset, addedAt, changedAt, lastReadAt);
     setChapters(id, series.chapters);
     return id;
   }
@@ -176,7 +184,11 @@ export function openStore(dataDir) {
     save(series) {
       return transaction(() => {
         const known = sql.idBySource.get(series.sourceUrl);
-        if (!known) return { series: get(insert(series, now(), null)), created: true };
+        if (!known) {
+          const at = now();
+          const id = insert(series, { addedAt: at, changedAt: at, lastReadAt: null });
+          return { series: get(id), created: true };
+        }
         sql.refresh.run(series.coverUrl, known.id);
         // A page whose chapter list could not be found must not wipe the list we have.
         if (series.chapters.length) setChapters(known.id, series.chapters);
@@ -189,31 +201,52 @@ export function openStore(dataDir) {
         const current = get(id);
         if (!current) return null;
         const { title, coverUrl, mode, direction, offset } = { ...current, ...patch };
-        sql.settings.run(title, coverUrl, mode, direction, offset, id);
+        sql.settings.run(title, coverUrl, mode, direction, offset, now(), id);
         return get(id);
       });
     },
 
-    remove: (id) => sql.remove.run(id).changes > 0,
-
-    saveProgress(id, { chapterUrl, page, pageCount }) {
+    remove(id) {
       return transaction(() => {
-        const at = now();
+        const current = sql.one.get(id);
+        if (!current) return false;
+        sql.noteRemoval.run(current.source_url, now());
+        return sql.remove.run(id).changes > 0;
+      });
+    },
+
+    /** `updatedAt` is when the page was read, which may be long before it could be sent. */
+    saveProgress(id, { chapterUrl, page, pageCount, updatedAt }) {
+      return transaction(() => {
+        const arrived = now();
+        const at = updatedAt && updatedAt < arrived ? updatedAt : arrived;
         if (!sql.touch.run(at, id).changes) return false;
-        sql.saveProgress.run(id, chapterUrl, page, pageCount, Number(page === pageCount - 1), at);
+        sql.mergeProgress.run(id, chapterUrl, page, pageCount, Number(page === pageCount - 1), at);
         return true;
       });
     },
 
-    exportAll: () => transaction(() => sql.all.all().map(({ id }) => get(id))),
+    exportAll: () => transaction(() => ({
+      series: sql.all.all().map(({ id }) => get(id)),
+      removed: sql.removals.all().map((row) => ({ sourceUrl: row.source_url, removedAt: row.removed_at })),
+    })),
 
-    /** Merges by sourceUrl. A known series keeps its title and settings. */
-    importAll(list) {
+    /** Merges by sourceUrl. Of progress, settings and removals, whichever is newer wins. */
+    importAll({ series: list, removed }) {
       transaction(() => {
+        for (const { sourceUrl, removedAt } of removed) {
+          sql.noteRemoval.run(sourceUrl, removedAt);
+          const id = sql.idBySource.get(sourceUrl)?.id;
+          if (id && lastActive(toSummary(sql.one.get(id))) <= removedAt) sql.remove.run(id);
+        }
         for (const series of list) {
+          if (lastActive(series) <= (sql.removalOf.get(series.sourceUrl)?.removed_at ?? '')) continue;
           const known = sql.idBySource.get(series.sourceUrl);
-          const id = known?.id ?? insert(series, series.addedAt, series.lastReadAt);
+          const id = known?.id ?? insert(series, series);
           if (known) {
+            if (series.changedAt > sql.one.get(id).changed_at) {
+              sql.settings.run(series.title, series.coverUrl, series.mode, series.direction, series.offset, series.changedAt, id);
+            }
             sql.mergeTimes.run(series.addedAt, series.lastReadAt, id);
             if (series.chapters.length > sql.chapters.all(id).length) setChapters(id, series.chapters);
           }

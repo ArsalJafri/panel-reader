@@ -106,7 +106,7 @@ test('the database keeps its version and refuses a newer one', async (t) => {
   openStore(dir).close();
   openStore(dir).close();
   const db = new DatabaseSync(join(dir, 'panel-reader.db'));
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
   db.exec('PRAGMA user_version = 99');
   db.close();

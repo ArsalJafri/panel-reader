@@ -100,8 +100,8 @@ export function chapterName({ number, label }) {
 }
 
 /**
- * What to post for a freshly read series. The server overwrites title, cover and chapters, so a
- * renamed title, a known cover and chapters the site left out this time are carried over here.
+ * What to post for a freshly read series. The server overwrites cover and chapters, so a
+ * known cover and chapters the site left out this time are carried over here.
  */
 export function prepareSave(fresh, existing, opened) {
   let chapters = fresh.chapters;
@@ -122,12 +122,11 @@ export function prepareSave(fresh, existing, opened) {
 }
 
 /**
- * Sends progress at once and keeps what failed for a later try. The server dates progress when it
- * arrives, so after late entries the newest is sent again to stay the last one read.
+ * Sends progress at once and keeps what failed for a later try. Each entry carries the time it was
+ * read, so one that arrives late never replaces newer reading, from here or another device.
  */
-export function createSaver(put) {
+export function createSaver(put, time) {
   const unsaved = new Map();
-  const newest = new Map();
   const running = new Set();
 
   function track(promise) {
@@ -136,11 +135,11 @@ export function createSaver(put) {
     return promise;
   }
 
-  async function attempt(id, progress) {
-    const key = `${id} ${progress.chapterUrl}`;
+  async function attempt(key) {
+    const waiting = unsaved.get(key);
     try {
-      await put(id, progress);
-      if (unsaved.get(key)?.progress === progress) unsaved.delete(key);
+      await put(waiting.id, waiting.progress);
+      if (unsaved.get(key) === waiting) unsaved.delete(key);
       return true;
     } catch {
       return false;
@@ -148,21 +147,16 @@ export function createSaver(put) {
   }
 
   async function retry() {
-    const ids = new Set();
-    for (const { id, progress } of [...unsaved.values()]) {
-      if (!await attempt(id, progress)) return;
-      if (newest.get(id) !== progress) ids.add(id);
+    for (const key of [...unsaved.keys()]) {
+      if (unsaved.has(key) && !await attempt(key)) return;
     }
-    for (const id of ids) await attempt(id, newest.get(id));
   }
 
   return {
     save(id, progress) {
       const key = `${id} ${progress.chapterUrl}`;
-      unsaved.delete(key);
-      unsaved.set(key, { id, progress });
-      newest.set(id, progress);
-      return track(attempt(id, progress).then((saved) => {
+      unsaved.set(key, { id, progress: { ...progress, updatedAt: time() } });
+      return track(attempt(key).then((saved) => {
         if (saved && unsaved.size && running.size <= 1) return retry();
       }));
     },

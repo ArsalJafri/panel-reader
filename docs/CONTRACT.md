@@ -60,25 +60,27 @@ fitting status. Any path that is not a file and not `/api/*` returns `index.html
 | --- | --- |
 | `GET /api/health` | `{ok:true}`, no cookie needed |
 | `GET /api/session` | `{ok:true}` or 401 |
-| `POST /api/session` `{passcode}` | sets the cookie, one year; 401 `wrong-passcode`, 429 `slow-down` |
+| `POST /api/session` `{passcode}` | sets the cookie, one year; 401 `wrong-passcode`, or 429 `slow-down` after many wrong ones. The right passcode always works |
 | `DELETE /api/session` | clears it |
-| `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`. Errors: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 502 `unreachable` |
+| `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`. Errors: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 424 `unreachable` |
 | `GET /api/image?url=&from=` | streams one image; `from` is the chapter page, sent as Referer. Nothing is stored |
 | `GET /api/series` | `{series:[SeriesSummary]}`, most recently read or added first |
 | `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes cover and chapters and keeps the saved title, mode, direction, offset and progress. Returns Series |
 | `GET /api/series/:id` | Series |
 | `PATCH /api/series/:id` | any of `{title, coverUrl, mode, direction, offset}`. Returns Series |
 | `DELETE /api/series/:id` | 204 |
-| `PUT /api/series/:id/progress` | `{chapterUrl, page, pageCount}`; page is 0-based. 204 |
-| `GET /api/export` | the whole library as a downloadable JSON file, `{version:1, series:[Series]}` |
-| `POST /api/import` | that same file; merges by sourceUrl, the newer progress wins. `{imported:n}` |
+| `PUT /api/series/:id/progress` | `{chapterUrl, page, pageCount, updatedAt?}`; page is 0-based, `updatedAt` is when it was read, by the server's clock. Older than what is known changes nothing. 204 |
+| `GET /api/export` | the whole library as a downloadable JSON file, `{version:1, series:[Series], removed:[{sourceUrl, removedAt}]}` |
+| `POST /api/import` | that same file; merges by sourceUrl; the newer progress, settings or removal wins. `{imported:n}` |
 
 ```js
 SeriesSummary = {id, sourceUrl, title, coverUrl, mode, direction, offset, chapterCount,
-                 addedAt, lastReadAt, last:null|Progress}
+                 addedAt, changedAt, lastReadAt, last:null|Progress}
 Series = SeriesSummary & {chapters:Chapter[], progress:Progress[]}
 Progress = {chapterUrl, page, pageCount, finished, updatedAt}   // times are ISO strings
 ```
+
+`changedAt` is when title, cover or settings were last changed; until then it equals `addedAt`.
 
 `offset` is 0 or 1: 1 pairs the first two pages instead of showing the first alone.
 

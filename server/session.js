@@ -54,9 +54,10 @@ export function createSessions(passcode, { limit = new GuessLimit(), now = Date.
 
   return {
     isSignedIn(req) {
-      const pairs = (req.headers.cookie ?? '').split(';').map((pair) => pair.trim().split('='));
-      return pairs.some(([name, value = '']) => {
-        if (name !== cookieName) return false;
+      const ours = (req.headers.cookie ?? '').split(';').map((pair) => pair.trim().split('='))
+        .filter(([name]) => name === cookieName);
+      // A browser sends one. Checking hundreds would let a stranger spend our time.
+      return ours.slice(0, 4).some(([, value = '']) => {
         const [issued, signature = ''] = value.split('.');
         if (!sameSecret(signature, sign(issued))) return false;
         const age = now() / 1000 - Number(issued);
@@ -66,8 +67,9 @@ export function createSessions(passcode, { limit = new GuessLimit(), now = Date.
 
     /** Returns the cookie to set, or throws. */
     signIn(req, guess) {
-      limit.check();
+      // The limit holds back wrong guesses only, or a stranger could keep the owner out.
       if (typeof guess !== 'string' || !sameSecret(guess, passcode)) {
+        limit.check();
         limit.countWrong();
         throw new HttpError(401, 'wrong-passcode');
       }
