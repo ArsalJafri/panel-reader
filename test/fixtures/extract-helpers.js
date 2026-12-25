@@ -15,6 +15,8 @@ export const FIXTURES = {
   'https://manhwa.example.com/manga/iron-tide/': 'synthetic-madara-series',
   'https://comics.example.com/glass-harbor-chapter-7/': 'synthetic-ts-chapter',
   'https://comics.example.com/series/glass-harbor/': 'synthetic-ts-series',
+  'https://toons.example.com/en/action/night-shift/episode-40/viewer?title_no=9&episode_no=40': 'synthetic-paged-chapter',
+  'https://toons.example.com/en/action/night-shift/list?title_no=9': 'synthetic-paged-series',
 };
 
 export const urlOf = (name) => Object.keys(FIXTURES).find((url) => FIXTURES[url] === name);

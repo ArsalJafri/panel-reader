@@ -4,7 +4,7 @@ import { makeLabel, parseBareUrl, parseText, parseUrl, trimEdges } from './numbe
 
 /** Words on buttons that lead to a chapter without naming it. */
 const BUTTON = /^(read|start|continue|first|last|latest|newest|next|prev(ious)?|new|view|open|go)( (now|here|online|reading|first|last|latest|chapter|episode|more|(from )?the beginning))*$/i;
-const EXTRA_CLASS = /(^|[-_])(date|time|views?|badge|new|release)([-_]|$)/;
+const EXTRA_CLASS = /(^|[-_])(date|time|views?|badge|new|up|likes?|release)([-_]|$)/;
 const TRAILING_DATE = /[\s,|(-]*(\p{L}{3,9}\.? \d{1,2},? \d{4}|\d{1,2} \p{L}{3,9} \d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2}\/\d{2,4}|\d+ (sec|second|min|minute|hour|day|week|month|year)s? ago)\)?$/iu;
 
 function linkText(el) {
@@ -64,12 +64,15 @@ function read(link) {
     number: fromText?.number ?? fromUrl.number ?? plainNumber(link.text),
     word: fromText?.word ?? fromUrl.word,
     part: fromText?.part ?? null,
-    title: fromText ? fromText.after : titleFrom(link.text, fromUrl.number),
+    title: fromText ? withoutEcho(fromText.after, fromText.number) : titleFrom(link.text, fromUrl.number),
     named: Boolean(fromText),
   };
 }
 
 const plainNumber = (text) => (/^#?\d+(\.\d+)?$/.test(text) ? Number(text.replace('#', '')) : null);
+
+/** "#12" after "Episode 12" only says it again. */
+const withoutEcho = (title, number) => (plainNumber(title) === number ? '' : title);
 
 function titleFrom(text, number) {
   if (BUTTON.test(text)) return '';
@@ -125,15 +128,18 @@ function pickGroup(marked, url) {
 }
 
 /** Prologues, notices and the like: same list, same series, no number in the name. */
-function unnumbered(links, chapters, series) {
+function unnumbered(links, chapters, series, url) {
   if (series.length < 3 || series.includes(' ') || series.includes('?')) return [];
   const known = new Set(chapters.map((item) => item.key));
   const holder = [...ancestors(chapters[0].el)].find(
     (node) => chapters.filter((item) => node.contains(item.el)).length >= 0.8 * chapters.length,
   );
+  // The same address with another query is another part of this list, not a chapter.
+  const here = segments(url).join('/');
   const prefix = new RegExp(`^${series.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[-_/][^/]+$`);
   return links
     .filter((link) => !known.has(link.key) && !link.noisy && link.text && !BUTTON.test(link.text))
+    .filter((link) => segments(link.url).join('/') !== here)
     .filter((link) => prefix.test(`/${segments(link.url).join('/')}`) && holder?.contains(link.el))
     .map((link) => ({ ...link, number: null, word: '', part: null, title: link.text, named: true }));
 }
@@ -207,6 +213,6 @@ export function findChapters(doc, url, base) {
   const links = collect(doc, url, base);
   const marked = links.map(read).filter(Boolean);
   const group = pickGroup(marked, url);
-  if (group) return finish([...group.items, ...unnumbered(links, group.items, group.series)].sort((a, b) => a.index - b.index));
+  if (group) return finish([...group.items, ...unnumbered(links, group.items, group.series, url)].sort((a, b) => a.index - b.index));
   return parseUrl(url) ? [] : bareList(links, url);
 }

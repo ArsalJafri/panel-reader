@@ -33,6 +33,17 @@ const firstPage = async (page) => {
     .some((img) => img.naturalWidth > 300), null, { timeout: 25_000 });
   return 'first page shown';
 };
+const scrolled = async (page) => {
+  await firstPage(page);
+  const at = () => Number(new URL(page.url()).searchParams.get('p') ?? 1);
+  await page.evaluate(() => {
+    const all = [...document.querySelectorAll('.reader *')];
+    all.find((el) => el.scrollHeight > el.clientHeight * 3 && getComputedStyle(el).overflowY !== 'visible').scrollBy(0, 4000);
+  });
+  await page.waitForFunction(() => Number(new URLSearchParams(location.search).get('p')) > 3);
+  await page.waitForTimeout(2500);
+  return `strip scrolled to page ${at()}`;
+};
 const text = (pattern) => async (page) => {
   const found = page.getByText(pattern).first();
   await found.waitFor({ timeout: 25_000 });
@@ -43,6 +54,7 @@ const results = await Promise.allSettled([
   visit('chapter', 'https://readkagura.com/manga/kagurabachi-chapter-1-mission/', desktop, firstPage),
   visit('series', 'https://readkagura.com/', desktop, text(/^\d+ chapters$/)),
   visit('phone', 'https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html', phone, firstPage),
+  visit('manhwa', 'https://www.webtoons.com/en/action/hero-killer/episode-1/viewer?title_no=2745&episode_no=1', phone, scrolled),
   visit('dead-link', 'https://no-such-site.invalid/chapter-1', desktop, text(/did not answer/)),
 ]);
 for (const { status, value, reason } of results) {

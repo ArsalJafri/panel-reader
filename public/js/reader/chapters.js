@@ -5,8 +5,8 @@ export function sameUrl(a, b) {
 }
 
 /** The chapters either side of `url`: from the series list, or the page's own links when the
-    list does not know this chapter or ends here. Links back into the list are ignored at its
-    edges, where sites like to wrap around. */
+    list does not know this chapter, ends here, or has a gap here. Links back into the list are
+    ignored at its edges, where sites like to wrap around. */
 export function neighbours(chapters, url, page = null) {
   const at = chapters.findIndex((c) => sameUrl(c.url, url) || sameUrl(c.url, page?.url));
   const listed = (link) => chapters.find((c) => sameUrl(c.url, link));
@@ -16,10 +16,15 @@ export function neighbours(chapters, url, page = null) {
     if (known) return at < 0 ? known : null;
     return { url: link, label: '' };
   };
+  const beside = (step, link) => {
+    const near = at < 0 ? null : chapters[at + step] ?? null;
+    const gap = near?.number != null && chapters[at].number != null && Math.abs(near.number - chapters[at].number) > 1;
+    return (gap ? linked(link) : null) ?? near ?? linked(link);
+  };
   return {
     current: at < 0 ? null : chapters[at],
-    prev: (at > 0 ? chapters[at - 1] : null) ?? linked(page?.prevUrl),
-    next: (at >= 0 ? chapters[at + 1] : null) ?? linked(page?.nextUrl),
+    prev: beside(-1, page?.prevUrl),
+    next: beside(1, page?.nextUrl),
   };
 }
 

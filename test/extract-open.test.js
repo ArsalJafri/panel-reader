@@ -9,6 +9,7 @@ const CHAPTERS = {
   'xkcd-chapter': ['xkcd-series', 3340],
   'synthetic-madara-chapter': ['synthetic-madara-series', 9],
   'synthetic-ts-chapter': ['synthetic-ts-series', 9],
+  'synthetic-paged-chapter': ['synthetic-paged-series', 40],
 };
 
 for (const [chapterName, [seriesName, count]] of Object.entries(CHAPTERS)) {
@@ -125,4 +126,15 @@ test('guessReading', () => {
   assert.equal(guess({ pages: pages(null, null), url: 'https://a.example.com/x' }), 'spread ltr', 'unknown sizes say nothing');
   assert.equal(guess({ pages: [...pages(784, 1145), ...pages(784, 9000, 1)] }), 'spread ltr', 'one tall page is not a strip');
   assert.equal(guess({ url: 'https://a.example.com/doujin/x' }), 'spread ltr', 'only the words in the spec count');
+});
+
+test('a series page that lists ten at a time still gives the whole list, with clean labels', async () => {
+  const options = fakeFetch();
+  const { series } = await openLink(urlOf('synthetic-paged-series'), options);
+  assert.deepEqual(series.chapters.map(({ number }) => number), Array.from({ length: 40 }, (_, i) => i + 1));
+  assert.equal(options.asked.length, 2, 'one extra page is enough');
+
+  const alone = fakeFetch({ [urlOf('synthetic-paged-chapter')]: Object.assign(new Error('x'), { code: 'blocked' }) });
+  const partial = await openLink(urlOf('synthetic-paged-series'), alone);
+  assert.deepEqual(partial.series.chapters.map(({ label }) => label), ['Episode 1', ...Array.from({ length: 10 }, (_, i) => `Episode ${i + 31}`)]);
 });

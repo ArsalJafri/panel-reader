@@ -73,13 +73,15 @@ function read(html, pageUrl, parse) {
   page.seriesTitle = seriesTitle;
   page.seriesUrl = link?.url ?? null;
 
-  const position = chapters.findIndex((chapter) => urlKey(chapter.url) === urlKey(url));
-  page.chapters = chapters;
-  page.prevUrl = findTurn(doc, url, base, 'prev', page.seriesUrl) ?? chapters[position - 1]?.url ?? null;
-  page.nextUrl = findTurn(doc, url, base, 'next', page.seriesUrl) ?? chapters[position + 1]?.url ?? null;
+  // A menu of chapters may start with a link to the series itself.
+  const chaptersOnly = chapters.filter((chapter) => !link || urlKey(chapter.url) !== urlKey(link.url));
+  const position = chaptersOnly.findIndex((chapter) => urlKey(chapter.url) === urlKey(url));
+  page.chapters = chaptersOnly;
+  page.prevUrl = findTurn(doc, url, base, 'prev', page.seriesUrl) ?? chaptersOnly[position - 1]?.url ?? null;
+  page.nextUrl = findTurn(doc, url, base, 'next', page.seriesUrl) ?? chaptersOnly[position + 1]?.url ?? null;
 
   const { mark, title } = chapterName(titles, seriesTitle);
-  const listed = chapters[position];
+  const listed = chaptersOnly[position];
   const number = mark?.number ?? fromUrl?.number ?? listed?.number ?? bareNumber(url, [page.prevUrl, page.nextUrl]);
   const word = mark?.word ?? fromUrl?.word ?? '';
   page.number = number;
@@ -135,14 +137,34 @@ const sameSeries = (list, chapter) => {
     || (series && !series.opaque && series.series.length > 1 && parseUrl(url)?.series === series.series));
 };
 
+/** Sites with long lists show one part at a time, which leaves most numbers out. */
+function looksPartial(chapters) {
+  const numbers = new Set(chapters.map(({ number }) => number).filter((number) => number != null));
+  return numbers.size > 1 && numbers.size < 0.6 * Math.max(...numbers);
+}
+
+/** A chapter page often has the whole list, in a menu, where the series page has only a part. */
+async function wholeList(chapters, options) {
+  if (!looksPartial(chapters)) return chapters;
+  try {
+    const { page } = await fetchAndRead(chapters.at(-1).url, options);
+    const known = new Set(page.chapters.map(({ url }) => urlKey(url)));
+    return chapters.every(({ url }) => known.has(urlKey(url))) ? page.chapters : chapters;
+  } catch (error) {
+    if (!(error instanceof LinkError)) throw error;
+    return chapters;
+  }
+}
+
 export async function openLink(link, options = {}) {
   const opened = await fetchAndRead(normalizeUrl(link), options);
   const { page } = opened;
   if (page.kind === 'unreadable') throw new LinkError(page.reason, page.url);
   if (page.kind === 'series') {
     const guess = guessReading({ pages: [], url: page.url, title: opened.documentTitle });
+    const chapters = await wholeList(page.chapters, options);
     return {
-      series: { sourceUrl: page.url, title: page.seriesTitle, coverUrl: page.coverUrl, ...guess, chapters: page.chapters },
+      series: { sourceUrl: page.url, title: page.seriesTitle, coverUrl: page.coverUrl, ...guess, chapters },
       chapter: null,
     };
   }

@@ -128,3 +128,13 @@ test('zooming back out ends exactly unzoomed', () => {
   const near = zoomAt(UNZOOMED, 3, { x: 10, y: 10 }, frame, screen);
   assert.deepEqual(zoomAt(near, 0.5, { x: 700, y: 800 }, frame, screen), UNZOOMED);
 });
+
+test('where the list leaves chapters out, the links on the page fill the gap', () => {
+  const gappy = [1, 285, 286].map((number) => ({ url: `https://a.test/${number}`, label: `Episode ${number}`, number }));
+  const page = { url: 'https://a.test/1', nextUrl: 'https://a.test/2' };
+  assert.equal(neighbours(gappy, 'https://a.test/1', page).next.url, 'https://a.test/2');
+  assert.equal(neighbours(gappy, 'https://a.test/1').next.number, 285);
+  const later = { url: 'https://a.test/285', prevUrl: 'https://a.test/284', nextUrl: 'https://a.test/elsewhere' };
+  assert.equal(neighbours(gappy, 'https://a.test/285', later).prev.url, 'https://a.test/284');
+  assert.equal(neighbours(gappy, 'https://a.test/285', later).next.number, 286);
+});
