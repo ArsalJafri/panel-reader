@@ -1,0 +1,110 @@
+# Contract between the parts
+
+Plain JS ES modules with JSDoc types, no runtime dependencies, no build step, Node 24. Dev
+dependencies: `linkedom` (DOM for tests) and `playwright-core` (drives installed Chrome).
+
+| Part | Owns |
+| --- | --- |
+| extract | `public/js/extract/**`, `test/extract*.test.js`, `test/fixtures/**` |
+| server | `server/**`, `scripts/**`, `Dockerfile`, `.dockerignore`, `test/server*.test.js` |
+| reader | `public/js/reader/**`, `public/css/reader.css`, `test/reader*.test.js` |
+| shell | `public/index.html`, `public/js/{main,api}.js`, `public/js/views/**`, `public/css/{base,shell}.css`, icons, manifest, `test/shell*.test.js` |
+
+`public/css/tokens.css` is shared: read it, do not change it.
+
+## Types
+
+```js
+/** @typedef {{src:string, width:number|null, height:number|null}} Page   src is absolute */
+/** @typedef {{url:string, label:string, number:number|null}} Chapter     label e.g. "Chapter 2: Heaps" */
+/** @typedef {'spread'|'strip'} Mode */
+/** @typedef {'rtl'|'ltr'} Direction */
+/** @typedef {{
+ *   url:string, kind:'chapter'|'series'|'unreadable',
+ *   seriesTitle:string, seriesUrl:string|null, label:string, number:number|null,
+ *   coverUrl:string|null, pages:Page[], chapters:Chapter[],
+ *   prevUrl:string|null, nextUrl:string|null,
+ *   reason:null|'no-images'|'needs-javascript'|'login'|'challenge'
+ * }} Extracted   chapters are in reading order, oldest first, without duplicates */
+```
+
+## extract: `public/js/extract/index.js`
+
+```js
+extractPage(html, url, {parse}?) => Extracted
+// parse(html) => Document; defaults to the browser's DOMParser
+openLink(url, {fetchPage, parse}?) => Promise<{series:NewSeries, chapter:Extracted|null}>
+// Series link: chapter is null. Chapter link: also finds the series and its chapter list,
+// fetching seriesUrl when the chapter page has no list. Throws LinkError {reason, url}.
+loadChapter(url, {fetchPage, parse}?) => Promise<Extracted>    // throws LinkError
+guessReading({pages, url, title}) => {mode:Mode, direction:Direction}
+normalizeUrl(input) => string   // adds https://, drops #fragment; throws LinkError 'bad-link'
+```
+
+`fetchPage(url) => Promise<{html, finalUrl}>` is injected. LinkError reasons: those of
+Extracted plus `bad-link`, `not-found`, `blocked`, `unreachable`.
+
+`NewSeries = {sourceUrl, title, coverUrl, mode, direction, chapters:Chapter[]}`
+
+## server: HTTP API
+
+`server/index.js` starts it; `server/app.js` exports `createApp({passcode, dataDir, fetch?, lookup?})`
+returning an `http.Server`, so tests can inject both. Storage sits behind `server/store.js`
+(`node:sqlite`), the only file that knows about the database.
+
+JSON in and out except where noted. Every `/api/*` route but `POST /api/session` and
+`GET /api/health` needs the session cookie, else 401. Errors: `{error:'<code>'}` with a
+fitting status. Any path that is not a file and not `/api/*` returns `index.html`.
+
+| Route | Does |
+| --- | --- |
+| `GET /api/health` | `{ok:true}`, no cookie needed |
+| `GET /api/session` | `{ok:true}` or 401 |
+| `POST /api/session` `{passcode}` | sets the cookie, one year; 401 `wrong-passcode`, 429 `slow-down` |
+| `DELETE /api/session` | clears it |
+| `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`. Errors: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 502 `unreachable` |
+| `GET /api/image?url=&from=` | streams one image; `from` is the chapter page, sent as Referer. Nothing is stored |
+| `GET /api/series` | `{series:[SeriesSummary]}`, most recently read or added first |
+| `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes title, cover and chapters and keeps the saved mode, direction, offset and progress. Returns Series |
+| `GET /api/series/:id` | Series |
+| `PATCH /api/series/:id` | any of `{title, coverUrl, mode, direction, offset}`. Returns Series |
+| `DELETE /api/series/:id` | 204 |
+| `PUT /api/series/:id/progress` | `{chapterUrl, page, pageCount}`; page is 0-based. 204 |
+| `GET /api/export` | the whole library as a downloadable JSON file, `{version:1, series:[Series]}` |
+| `POST /api/import` | that same file; merges by sourceUrl, the newer progress wins. `{imported:n}` |
+
+```js
+SeriesSummary = {id, sourceUrl, title, coverUrl, mode, direction, offset, chapterCount,
+                 addedAt, lastReadAt, last:null|Progress}
+Series = SeriesSummary & {chapters:Chapter[], progress:Progress[]}
+Progress = {chapterUrl, page, pageCount, finished, updatedAt}   // times are ISO strings
+```
+
+`offset` is 0 or 1: 1 pairs the first two pages instead of showing the first alone.
+
+Outbound requests must never reach a private network: http and https only, and every hop of a
+redirect is resolved, checked against private, loopback, link-local and metadata ranges
+(IPv4, IPv6 and mapped forms), and connected to at the address that was checked.
+
+## reader: `public/js/reader/index.js`
+
+```js
+createReader(root, {
+  series,                       // Series
+  chapterUrl, startPage,        // startPage is 0-based
+  loadChapter,                  // (url) => Promise<Extracted>
+  imageUrl,                     // (src, chapterUrl) => proxied URL, used only when src fails
+  onProgress,                   // ({chapterUrl, page, pageCount}) debounced by the reader
+  onChapter,                    // (chapterUrl) after moving to another chapter
+  onSettings,                   // ({mode?, direction?, offset?})
+  onExit,                       // ()
+}) => {destroy()}
+```
+
+Pure layout logic lives in `public/js/reader/layout.js`, with no DOM, so tests can cover it.
+
+## shell
+
+Routes, using the History API: `/` library, `/s/:id` series, `/s/:id/read?c=<chapterUrl>&p=<n>`
+reader (p is 1-based in the URL). `public/js/api.js` is the only file that calls `fetch`. An
+address of the form `/#key=<passcode>` signs in once and is then removed from the URL.

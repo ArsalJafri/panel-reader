@@ -1,0 +1,37 @@
+/* Longbox: a dark reading room. Ink ground, cardboard dividers, and the printer's process
+   colours used by meaning: cyan is what you can act on, yellow is how far you have read,
+   magenta is trouble. */
+@font-face { font-family: "Barlow Condensed"; src: url("/fonts/barlow-condensed-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Barlow"; src: url("/fonts/barlow-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Barlow"; src: url("/fonts/barlow-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --ink: #14161b;
+  --ink-raised: #1d2027;
+  --ink-line: #30343e;
+  --paper: #eceae4;
+  --paper-dim: #a3a5ad;
+  --board: #c4a77d;
+  --board-shade: #8d7552;
+  --cyan: #4fbde8;
+  --yellow: #f2c53d;
+  --magenta: #f0609e;
+  --page-ground: #0b0c0f;
+
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --text: "Barlow", system-ui, sans-serif;
+
+  --size-s: 0.875rem;
+  --size-m: 1rem;
+  --size-l: 1.25rem;
+  --size-xl: 1.75rem;
+  --size-xxl: 2.75rem;
+
+  --gap-1: 0.25rem; --gap-2: 0.5rem; --gap-3: 0.75rem; --gap-4: 1rem;
+  --gap-5: 1.5rem; --gap-6: 2.5rem; --gap-7: 4rem;
+
+  --radius: 3px;
+  --tap: 44px;
+  --turn: 260ms cubic-bezier(0.25, 0.7, 0.3, 1);
+}
