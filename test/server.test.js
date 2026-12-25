@@ -595,3 +595,31 @@ test('any other path gets index.html, and nothing outside public is reachable', 
   ]) assert.equal(await raw(path), '<title>home</title>', path);
   assert.equal((await fetch(`${base}/%zz`)).status, 400);
 });
+
+test('a library put back on a wiped server keeps its links, settings and place', async (t) => {
+  const before = await start(t);
+  const { id } = await (await before.call('POST', '/api/series', newSeries())).json();
+  const path = `/api/series/${id}`;
+  await before.call('PATCH', path, { title: 'My name for it', mode: 'strip' });
+  await before.call('PUT', `${path}/progress`, { chapterUrl: newSeries().chapters[0].url, page: 3, pageCount: 9 });
+  const copy = await before.call('GET', '/api/export');
+  const saved = await copy.json();
+
+  const after = await start(t);
+  const missing = await after.call('GET', path);
+  assert.equal(missing.status, 404);
+  assert.match(missing.headers.get('x-library'), /^[0-9a-f]{16}$/);
+  assert.notEqual(missing.headers.get('x-library'), copy.headers.get('x-library'));
+
+  assert.equal((await after.call('POST', '/api/import', saved)).status, 200);
+  assert.deepEqual(await (await after.call('GET', path)).json(), saved.series[0]);
+});
+
+test('the library id survives a restart and is not told to strangers', async (t) => {
+  const dataDir = await tempDir(t);
+  const first = await start(t, { dataDir });
+  const second = await start(t, { dataDir });
+  const idOf = async (app) => (await app.call('GET', '/api/session')).headers.get('x-library');
+  assert.equal(await idOf(first), await idOf(second));
+  assert.equal((await fetch(`${first.base}/api/session`)).headers.get('x-library'), null);
+});

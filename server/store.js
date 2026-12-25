@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,6 +37,9 @@ const migrations = [`
   ) STRICT;
 
   CREATE INDEX progress_by_time ON progress (series_id, updated_at);
+`, `
+  CREATE TABLE library (id TEXT NOT NULL) STRICT;
+  INSERT INTO library VALUES (lower(hex(randomblob(8))));
 `];
 
 const selectSummary = `
@@ -67,6 +70,9 @@ const toSummary = (row) => ({
   lastReadAt: row.last_read_at,
   last: row.chapter_url === null ? null : toProgress(row),
 });
+
+/** The same link always gets the same id, so links survive a wiped and restored server. */
+const idFor = (sourceUrl) => createHash('sha256').update(sourceUrl).digest('hex').slice(0, 16);
 
 function migrate(db) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get();
@@ -142,7 +148,7 @@ export function openStore(dataDir) {
   }
 
   function insert(series, addedAt, lastReadAt) {
-    const id = randomBytes(8).toString('hex');
+    const id = idFor(series.sourceUrl);
     sql.insert.run(id, series.sourceUrl, series.title, series.coverUrl, series.mode,
       series.direction, series.offset, addedAt, lastReadAt);
     setChapters(id, series.chapters);
@@ -159,6 +165,9 @@ export function openStore(dataDir) {
   }
 
   return {
+    /** Made with the database: a different id means this is not the library a device knew. */
+    libraryId: db.prepare('SELECT id FROM library').get().id,
+
     get,
 
     list: () => sql.all.all().map(toSummary),

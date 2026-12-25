@@ -136,6 +136,7 @@ export function createApp({
 
     if (Object.hasOwn(openRoutes, key)) return openRoutes[key](context);
     if (!sessions.isSignedIn(req)) throw new HttpError(401, 'signed-out');
+    res.setHeader('x-library', store.libraryId);
     if (Object.hasOwn(routes, key)) return routes[key](context);
     const pathExists = Object.keys({ ...openRoutes, ...routes }).some((route) => route.split(' ')[1] === pattern);
     throw pathExists ? new HttpError(405, 'method-not-allowed') : notFound();

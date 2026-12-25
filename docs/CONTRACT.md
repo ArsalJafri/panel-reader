@@ -82,6 +82,14 @@ Progress = {chapterUrl, page, pageCount, finished, updatedAt}   // times are ISO
 
 `offset` is 0 or 1: 1 pairs the first two pages instead of showing the first alone.
 
+### Surviving a wiped server
+
+A free host loses the disk on every sleep, restart and deploy, so each device keeps a copy of
+the library and puts it back. Every signed-in response carries `x-library`, a random id made
+with the database: a new id means a new, empty database. A device that sees an id it does not
+know imports its copy before anything else. Series ids are derived from `sourceUrl`, so they
+are the same after a restore. A copy is never replaced from a server it was not restored to.
+
 Outbound requests must never reach a private network: http and https only, and every hop of a
 redirect is resolved, checked against private, loopback, link-local and metadata ranges
 (IPv4, IPv6 and mapped forms), and connected to at the address that was checked.
