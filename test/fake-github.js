@@ -12,6 +12,8 @@ export function fakeGitHub(text = empty) {
     async fetch(url, { method, headers, body }) {
       if (file.down) throw new TypeError('fetch failed');
       if (headers.authorization !== 'Bearer key') return Response.json({ message: 'Bad credentials' }, { status: 401 });
+      if (url === 'https://api.github.com/user') return Response.json({ login: 'me' });
+      if (url === 'https://api.github.com/repos/me/library') return Response.json({ private: true });
       if (url !== 'https://api.github.com/repos/me/library/contents/library.json') {
         return Response.json({ message: 'Not Found' }, { status: 404 });
       }

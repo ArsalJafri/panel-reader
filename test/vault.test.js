@@ -155,6 +155,13 @@ test('the same library put back by a device is not saved again', async (t) => {
   assert.equal(github.saves, 1);
 });
 
+test('the log says whose key cannot see which repository', async (t) => {
+  const log = quiet(t);
+  const app = await boot(t, fakeGitHub().place({ repo: 'me/elsewhere' }));
+  await app.call('GET', '/api/series');
+  assert.match(String(log.mock.calls.at(-1).arguments[0]), /404 to GET\. The key belongs to me and does not see the repository me\/elsewhere/);
+});
+
 test('the key is never logged', async (t) => {
   const log = quiet(t);
   const app = await boot(t, fakeGitHub().place({ token: 'very-secret' }));

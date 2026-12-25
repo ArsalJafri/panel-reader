@@ -26,22 +26,33 @@ export function createVault(store, place, log = console.error) {
   let timer = null;
   let failing = false;
 
+  const request = (path, method = 'GET', body = undefined) => fetch(`https://api.github.com${path}`, {
+    method,
+    headers: {
+      accept: method === 'GET' ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+      authorization: `Bearer ${token}`,
+      'user-agent': 'panel-reader',
+      'x-github-api-version': '2022-11-28',
+    },
+    body: body && JSON.stringify(body),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  /** GitHub says 404 for a wrong name, a missing file and a key without access alike. */
+  async function whyMissing() {
+    const user = await request('/user');
+    const owner = user.ok ? (await user.json()).login : `nobody (${user.status})`;
+    const seen = (await request(`/repos/${repo}`)).ok;
+    return `. The key belongs to ${owner} and ${seen ? 'sees' : 'does not see'} the repository ${repo}`;
+  }
+
   async function ask(method, body) {
-    const response = await fetch(`https://api.github.com/repos/${repo}/contents/library.json`, {
-      method,
-      headers: {
-        accept: method === 'GET' ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
-        authorization: `Bearer ${token}`,
-        'user-agent': 'panel-reader',
-        'x-github-api-version': '2022-11-28',
-      },
-      body: body && JSON.stringify(body),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
-    });
+    const response = await request(`/repos/${repo}/contents/library.json`, method, body);
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!response.ok && !(method === 'PUT' && response.status === 409)) {
-      throw new Error(`GitHub answered ${response.status} to ${method}`);
+      const why = response.status === 404 ? await whyMissing().catch(() => '') : '';
+      throw new Error(`GitHub answered ${response.status} to ${method}${why}`);
     }
     return { conflict: response.status === 409, bytes };
   }
