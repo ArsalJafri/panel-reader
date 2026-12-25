@@ -36,11 +36,8 @@ const firstPage = async (page) => {
 const scrolled = async (page) => {
   await firstPage(page);
   const at = () => Number(new URL(page.url()).searchParams.get('p') ?? 1);
-  await page.evaluate(() => {
-    const all = [...document.querySelectorAll('.reader *')];
-    all.find((el) => el.scrollHeight > el.clientHeight * 3 && getComputedStyle(el).overflowY !== 'visible').scrollBy(0, 4000);
-  });
-  await page.waitForFunction(() => Number(new URLSearchParams(location.search).get('p')) > 3);
+  await page.evaluate(() => document.querySelector('.reader-scroll').scrollBy(0, 4000));
+  await page.waitForFunction(() => Number(new URLSearchParams(location.search).get('p')) > 3, null, { timeout: 10_000 });
   await page.waitForTimeout(2500);
   return `strip scrolled to page ${at()}`;
 };
