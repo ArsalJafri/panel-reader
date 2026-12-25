@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import zlib from 'node:zlib';
 import { createApp } from '../server/app.js';
 import { pinnedFetch } from '../server/outbound.js';
+import { createUsage } from '../server/usage.js';
 
 const passcode = 'correct-horse-battery-staple';
 const publicAddress = { address: '93.184.216.34', family: 4 };
@@ -666,4 +667,27 @@ test('whatever is accepted can be exported and imported again', async (t) => {
   assert.equal((await call('POST', '/api/series', long)).status, 201);
   const copy = await (await call('GET', '/api/export')).json();
   assert.equal((await (await start(t)).call('POST', '/api/import', copy)).status, 200);
+});
+
+test('what is sent for each site is logged, without saying what was read', async (t) => {
+  const lines = [];
+  const usage = createUsage({ write: (line) => lines.push(line) });
+  const { call, site } = await startWithSite(t, (req, res) => {
+    if (req.url === '/secret-chapter') res.setHeader('content-type', 'text/html').end('<p>twelve</p>');
+    else if (req.url === '/gone') res.writeHead(404).end();
+    else res.end(png);
+  }, { usage });
+  const from = encodeURIComponent('https://reader.test/secret-chapter');
+  const get = async (path) => (await call('GET', path)).arrayBuffer();
+  await get(`/api/page?url=${encodeURIComponent(`${site}/secret-chapter`)}`);
+  for (const n of [1, 2]) await get(`/api/image?url=${encodeURIComponent(`${site}/${n}.png`)}&from=${from}`);
+  await get(`/api/image?url=${encodeURIComponent(`${site}/gone`)}&from=${from}`);
+  usage.flush();
+  assert.deepEqual(lines.map((line) => JSON.parse(line.replace(/^usage /, ''))), [
+    { site: 'comics.test', pages: 1, images: 0, bytes: 13 },
+    { site: 'reader.test', pages: 0, images: 2, bytes: 2 * png.length },
+  ]);
+  assert.ok(!lines.join().includes('secret'));
+  usage.flush();
+  assert.equal(lines.length, 2, 'nothing is counted twice');
 });

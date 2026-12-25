@@ -69,7 +69,7 @@ function decompress(bytes, encoding) {
 
 const isTextType = (type) => !type || /^text\/|[/+](xml|json)\b/i.test(type);
 
-export async function sendPage(res, query, { fetch, lookup, timeoutMs }) {
+export async function sendPage(res, query, { fetch, lookup, timeoutMs, usage }) {
   const left = abortOnLeave(res);
   const signal = AbortSignal.any([left.signal, AbortSignal.timeout(timeoutMs)]);
   try {
@@ -91,6 +91,7 @@ export async function sendPage(res, query, { fetch, lookup, timeoutMs }) {
       'cache-control': 'no-store',
       'x-final-url': finalUrl,
     }).end(page);
+    usage.add('pages', finalUrl, page.length);
   } catch (error) {
     throw error instanceof HttpError ? error : unreachable();
   } finally {
@@ -109,12 +110,13 @@ function imageType(bytes) {
   return null;
 }
 
-export async function sendImage(res, query, { fetch, lookup, timeoutMs }) {
+export async function sendImage(res, query, { fetch, lookup, timeoutMs, usage }) {
   const from = query.get('from');
   const headers = from ? { ...imageHeaders, referer: parseLink(from).href } : imageHeaders;
   const upstream = abortOnLeave(res);
   // Until the headers arrive one limit covers everything; after that only a stall ends it.
   const timer = setTimeout(() => upstream.abort(), timeoutMs);
+  let size = 0;
   try {
     const { response } = await openUrl(query.get('url'), {
       headers, signal: upstream.signal, timeoutMs, fetch, lookup,
@@ -142,7 +144,7 @@ export async function sendImage(res, query, { fetch, lookup, timeoutMs }) {
       ...(length && !response.headers.get('content-encoding') ? { 'content-length': length } : {}),
     });
     await pipeline(async function* limited() {
-      let size = start.length;
+      size = start.length;
       yield start;
       for (;;) {
         const { done, value } = await chunks.next();
@@ -157,5 +159,7 @@ export async function sendImage(res, query, { fetch, lookup, timeoutMs }) {
   } finally {
     clearTimeout(timer);
     upstream.abort();
+    // Also when the reader left halfway: what was sent still counts.
+    if (size) usage.add('images', from ?? query.get('url'), size);
   }
 }

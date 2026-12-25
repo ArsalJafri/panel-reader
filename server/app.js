@@ -6,6 +6,7 @@ import { sendImage, sendPage } from './proxy.js';
 import { createSessions } from './session.js';
 import { sendStatic } from './static.js';
 import { openStore } from './store.js';
+import { createUsage } from './usage.js';
 import * as validate from './validate.js';
 
 const megabyte = 1024 * 1024;
@@ -67,14 +68,16 @@ function isForeign(req) {
  * @param {Function} [options.lookup]  (host, {all:true}) => Promise<[{address, family}]>
  * @param {string} [options.publicDir]
  * @param {number} [options.timeoutMs] limit for outbound requests
+ * @param {object} [options.usage] see createUsage
  * @returns {http.Server}
  */
 export function createApp({
   passcode, dataDir, fetch, lookup, publicDir = join(projectRoot, 'public'), timeoutMs = 20_000,
+  usage = createUsage(),
 }) {
   const store = openStore(dataDir);
   const sessions = createSessions(passcode);
-  const outbound = { fetch, lookup, timeoutMs };
+  const outbound = { fetch, lookup, timeoutMs, usage };
 
   const found = (value) => {
     if (!value) throw notFound();
@@ -161,6 +164,9 @@ export function createApp({
       }
     }
   });
-  server.on('close', () => store.close());
+  server.on('close', () => {
+    usage.flush();
+    store.close();
+  });
   return server;
 }

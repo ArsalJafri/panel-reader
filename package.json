@@ -8,6 +8,7 @@
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "start": "node server/index.js",
+    "usage": "node scripts/usage.mjs",
     "deploy": "node scripts/deploy.mjs",
     "test": "node --test 'test/*.test.js'",
     "test:e2e": "node test/e2e/run.mjs"
