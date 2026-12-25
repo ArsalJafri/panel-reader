@@ -1,0 +1,17 @@
+{
+  "name": "Panel Reader",
+  "short_name": "Panels",
+  "description": "A private reader for comics, manga and manhwa.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#14161b",
+  "theme_color": "#14161b",
+  "icons": [
+    { "src": "/icons/panel-reader-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/panel-reader-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/panel-reader-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/panel-reader.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
