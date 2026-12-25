@@ -63,7 +63,7 @@ fitting status. Any path that is not a file and not `/api/*` returns `index.html
 | `POST /api/session` `{passcode}` | sets the cookie, one year; 401 `wrong-passcode`, or 429 `slow-down` after many wrong ones. The right passcode always works |
 | `DELETE /api/session` | clears it |
 | `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`. Errors: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 424 `unreachable` |
-| `GET /api/image?url=&from=` | streams one image; `from` is the chapter page, sent as Referer. Nothing is stored |
+| `GET /api/image?url=&from=` | streams one image; `from` is the chapter page, sent as Referer. Nothing is stored here; the browser may keep it for 30 days. WEBTOON images are asked for at quality 70 instead of 90 |
 | `GET /api/series` | `{series:[SeriesSummary]}`, most recently read or added first |
 | `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes cover and chapters and keeps the saved title, mode, direction, offset and progress. Returns Series |
 | `GET /api/series/:id` | Series |

@@ -110,6 +110,16 @@ function imageType(bytes) {
   return null;
 }
 
+/**
+ * WEBTOON's images can only come through here, and what is sent is limited. Quality 70 is what
+ * its own mobile page asks for: a third smaller than the 90 of its desktop page.
+ */
+function lighter(link) {
+  const url = parseLink(link);
+  if (url.hostname === 'webtoon-phinf.pstatic.net' && url.search === '?type=q90') url.search = '?type=q70';
+  return url.href;
+}
+
 export async function sendImage(res, query, { fetch, lookup, timeoutMs, usage }) {
   const from = query.get('from');
   const headers = from ? { ...imageHeaders, referer: parseLink(from).href } : imageHeaders;
@@ -118,7 +128,7 @@ export async function sendImage(res, query, { fetch, lookup, timeoutMs, usage })
   const timer = setTimeout(() => upstream.abort(), timeoutMs);
   let size = 0;
   try {
-    const { response } = await openUrl(query.get('url'), {
+    const { response } = await openUrl(lighter(query.get('url')), {
       headers, signal: upstream.signal, timeoutMs, fetch, lookup,
     });
     checkStatus(response);
@@ -140,7 +150,7 @@ export async function sendImage(res, query, { fetch, lookup, timeoutMs, usage })
     res.writeHead(200, {
       'content-type': type,
       'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
-      'cache-control': 'private, max-age=86400',
+      'cache-control': 'private, max-age=2592000, immutable',
       ...(length && !response.headers.get('content-encoding') ? { 'content-length': length } : {}),
     });
     await pipeline(async function* limited() {

@@ -691,3 +691,27 @@ test('what is sent for each site is logged, without saying what was read', async
   usage.flush();
   assert.equal(lines.length, 2, 'nothing is counted twice');
 });
+
+test('a WEBTOON image is asked for at the lighter quality, and nothing else is changed', async (t) => {
+  const asked = [];
+  const { call } = await start(t, {
+    lookup: async () => [publicAddress],
+    fetch: async (url) => {
+      asked.push(String(url));
+      return new Response(png, { headers: { 'content-type': 'image/png' } });
+    },
+  });
+  const links = [
+    'https://webtoon-phinf.pstatic.net/a/1.jpg?type=q90',
+    'https://webtoon-phinf.pstatic.net/a/1.jpg?type=opti',
+    'https://webtoon-phinf.pstatic.net/a/1.jpg',
+    'https://comics.test/a/1.jpg?type=q90',
+  ];
+  for (const link of links) {
+    const response = await call('GET', `/api/image?url=${encodeURIComponent(link)}`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, max-age=2592000, immutable');
+    await response.arrayBuffer();
+  }
+  assert.deepEqual(asked, ['https://webtoon-phinf.pstatic.net/a/1.jpg?type=q70', ...links.slice(1)]);
+});
