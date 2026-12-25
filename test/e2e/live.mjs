@@ -51,9 +51,11 @@ async function visit(name, link, options, expected) {
   const page = await context.newPage();
   const problems = [];
   page.on('pageerror', (error) => problems.push(String(error)));
+  page.setDefaultTimeout(25_000);
+  // The library here is open already, so the app never asks. Pages and images there still need it.
+  const entered = await context.request.post(`${base}/api/session`, { data: { passcode }, timeout: 60_000 });
+  if (!entered.ok()) throw new Error(`signing in answered ${entered.status()}`);
   await page.goto(`${base}/`);
-  await page.getByLabel('Passcode').fill(passcode);
-  await page.getByRole('button', { name: 'Open' }).click();
   await page.getByText('Paste a link').first().waitFor();
   const started = Date.now();
   await page.getByRole('textbox').first().fill(link);
