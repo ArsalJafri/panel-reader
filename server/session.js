@@ -1,5 +1,6 @@
 import { createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './errors.js';
+import { Limit } from './limit.js';
 
 const cookieName = 'panel-reader';
 const lifetimeSeconds = 365 * 24 * 60 * 60;
@@ -10,37 +11,10 @@ const sameSecret = (a, b) => timingSafeEqual(
 );
 
 /**
- * Wrong guesses, counted for everyone together: a caller can invent its own address, so a
- * limit per address would limit nobody. Ten at once, then one more every six seconds.
+ * Wrong guesses are counted for everyone together: a caller can invent its own address, so a
+ * limit per address would limit nobody.
  */
-export class GuessLimit {
-  #spent = 0;
-  #since = 0;
-
-  constructor({ burst = 10, refillMs = 6000, now = Date.now } = {}) {
-    Object.assign(this, { burst, refillMs, now });
-  }
-
-  #settle() {
-    const refilled = Math.floor((this.now() - this.#since) / this.refillMs);
-    this.#spent = Math.max(0, this.#spent - refilled);
-    this.#since = this.#spent ? this.#since + refilled * this.refillMs : this.now();
-  }
-
-  check() {
-    this.#settle();
-    if (this.#spent < this.burst) return;
-    const seconds = Math.ceil((this.#since + this.refillMs - this.now()) / 1000);
-    throw new HttpError(429, 'slow-down', { 'retry-after': String(seconds) });
-  }
-
-  countWrong() {
-    this.#settle();
-    this.#spent += 1;
-  }
-}
-
-export function createSessions(passcode, { limit = new GuessLimit(), now = Date.now } = {}) {
+export function createSessions(passcode, { limit = new Limit({ burst: 10, refillMs: 6000 }), now = Date.now } = {}) {
   // Derived from the passcode, so a new passcode signs every device out. scrypt, so that a
   // stolen cookie is no shortcut to guessing the passcode.
   const key = scryptSync(passcode, 'panel-reader-session', 32);
@@ -70,7 +44,7 @@ export function createSessions(passcode, { limit = new GuessLimit(), now = Date.
       // The limit holds back wrong guesses only, or a stranger could keep the owner out.
       if (typeof guess !== 'string' || !sameSecret(guess, passcode)) {
         limit.check();
-        limit.countWrong();
+        limit.count();
         throw new HttpError(401, 'wrong-passcode');
       }
       const issued = String(Math.floor(now() / 1000));

@@ -1,4 +1,12 @@
-import { badRequest } from './errors.js';
+/** What a library may hold. Checked by the server, and by the browser for a visitor's library. */
+
+export class InvalidInput extends Error {
+  constructor() {
+    super('bad-request');
+    this.status = 400;
+    this.code = 'bad-request';
+  }
+}
 
 const maxText = 1000;
 const maxUrl = 4096;
@@ -7,7 +15,7 @@ const maxPages = 10_000;
 const isoTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 
 const ensure = (ok) => {
-  if (!ok) throw badRequest();
+  if (!ok) throw new InvalidInput();
 };
 
 function object(value) {
@@ -33,8 +41,9 @@ function title(value) {
 
 function link(value) {
   ensure(typeof value === 'string' && value.length <= maxUrl);
-  const url = URL.parse(value);
-  ensure(url && /^https?:$/.test(url.protocol) && !url.username && !url.password);
+  ensure(URL.canParse(value));
+  const url = new URL(value);
+  ensure(/^https?:$/.test(url.protocol) && !url.username && !url.password);
   ensure(url.href.length <= maxUrl); // encoding makes it longer, and an export must import again
   return url.href;
 }

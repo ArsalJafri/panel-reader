@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from './errors.js';
-import * as validate from './validate.js';
+import * as validate from '../public/js/validate.js';
 
 const tries = 3;
 

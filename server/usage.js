@@ -14,11 +14,10 @@ export function createUsage({ write = console.log, delayMs = 15_000 } = {}) {
   }
 
   return {
-    /** @param {'pages'|'images'} kind */
-    add(kind, url, bytes) {
+    add(url, bytes) {
       const site = new URL(url).hostname;
-      const used = sites.get(site) ?? { pages: 0, images: 0, bytes: 0 };
-      used[kind] += 1;
+      const used = sites.get(site) ?? { pages: 0, bytes: 0 };
+      used.pages += 1;
       used.bytes += bytes;
       sites.set(site, used);
       timer ??= setTimeout(flush, delayMs).unref();

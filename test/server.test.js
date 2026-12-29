@@ -5,9 +5,9 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 import zlib from 'node:zlib';
 import { createApp } from '../server/app.js';
+import { createAllowance } from '../server/limit.js';
 import { pinnedFetch } from '../server/outbound.js';
 import { createUsage } from '../server/usage.js';
 
@@ -66,8 +66,8 @@ async function startWithSite(t, handler, options = {}) {
     ...options,
   });
   const site = `http://comics.test:${sitePort}`;
-  const get = (route, url, more = '') => app.call('GET', `/api/${route}?url=${encodeURIComponent(url)}${more}`);
-  return { ...app, site, hops, page: (url) => get('page', url), image: (url, more) => get('image', url, more) };
+  const get = (url) => app.call('GET', `/api/page?url=${encodeURIComponent(url)}`);
+  return { ...app, site, hops, page: (url) => get(url) };
 }
 
 async function fails(response, status, code) {
@@ -92,10 +92,10 @@ test('the cookie is strict, lasts a year and is Secure only over HTTPS', async (
   assert.ok(secure.headers.get('set-cookie').includes('; Secure'));
 });
 
-test('every library and proxy route needs the cookie', async (t) => {
+test('everything but reading a page needs the cookie', async (t) => {
   const { base, cookie, call } = await start(t);
   for (const [method, path] of [
-    ['GET', '/api/session'], ['DELETE', '/api/session'], ['GET', '/api/page?url=https://a.test/'],
+    ['GET', '/api/session'], ['DELETE', '/api/session'],
     ['GET', '/api/image?url=https://a.test/'], ['GET', '/api/series'], ['POST', '/api/series'],
     ['GET', '/api/series/1'], ['PATCH', '/api/series/1'], ['DELETE', '/api/series/1'],
     ['PUT', '/api/series/1/progress'], ['GET', '/api/export'], ['POST', '/api/import'], ['GET', '/api/nothing'],
@@ -212,7 +212,7 @@ test('answers from the site become the agreed errors', async (t) => {
 });
 
 test('a silent or endless site is given up on', async (t) => {
-  const { page, image, site } = await startWithSite(t, (req, res) => {
+  const { page, site } = await startWithSite(t, (req, res) => {
     if (req.url === '/drip') {
       const timer = setInterval(() => res.write('x'), 20);
       res.on('close', () => clearInterval(timer));
@@ -220,32 +220,29 @@ test('a silent or endless site is given up on', async (t) => {
   }, { timeoutMs: 200 });
   await fails(await page(`${site}/silent`), 424, 'unreachable');
   await fails(await page(`${site}/drip`), 424, 'unreachable');
-  await fails(await image(`${site}/silent`), 424, 'unreachable');
 });
 
 // Private networks
 
 test('links that are not plain web links are refused', async (t) => {
-  const { page, image, call, hops } = await startWithSite(t, (req, res) => res.end());
+  const { page, call, hops } = await startWithSite(t, (req, res) => res.end());
   for (const link of [
     '', 'nonsense', 'ftp://comics.test/', 'file:///etc/passwd', 'data:text/html,x', 'javascript:1',
     'http://user:pass@comics.test/', `https://comics.test/${'a'.repeat(5000)}`,
   ]) {
     await fails(await page(link), 400, 'bad-link');
-    await fails(await image(link), 400, 'bad-link');
   }
   await fails(await call('GET', '/api/page'), 400, 'bad-link');
   assert.equal(hops.length, 0);
 });
 
 test('private hosts are refused before any connection', async (t) => {
-  const { page, image, hops } = await startWithSite(t, (req, res) => res.end(png));
+  const { page, hops } = await startWithSite(t, (req, res) => res.end('x'));
   for (const host of [
     '127.0.0.1', '2130706433', '0177.0.0.1', '0x7f.1', '0', '10.1.2.3', '169.254.169.254', '100.64.0.1',
     '[::1]', '[::]', '[fd00:ec2::254]', '[fe80::1]', '[::ffff:127.0.0.1]', '[64:ff9b::a9fe:a9fe]',
   ]) {
     await fails(await page(`http://${host}/`), 400, 'bad-link');
-    await fails(await image(`http://${host}/`), 400, 'bad-link');
   }
   assert.equal(hops.length, 0);
 });
@@ -269,7 +266,7 @@ test('names are refused when any of their addresses is private', async (t) => {
 
 test('every redirect is checked again', async (t) => {
   let reachedInside = false;
-  const { page, image, site, hops } = await startWithSite(t, (req, res) => {
+  const { page, site, hops } = await startWithSite(t, (req, res) => {
     const target = decodeURIComponent(req.url.slice(1));
     if (req.url === '/secret') reachedInside = true;
     res.writeHead(302, { location: target }).end();
@@ -282,8 +279,7 @@ test('every redirect is checked again', async (t) => {
   ]) {
     hops.length = 0;
     await fails(await page(`${site}/${encodeURIComponent(target)}`), 400, 'bad-link');
-    await fails(await image(`${site}/${encodeURIComponent(target)}`), 400, 'bad-link');
-    assert.equal(hops.length, 2, 'only the first hop of each was made');
+    assert.equal(hops.length, 1, 'only the first hop was made');
   }
   assert.equal(reachedInside, false);
 });
@@ -315,80 +311,6 @@ test('a redirect to an unescaped UTF-8 path is understood', async (t) => {
     else res.end(decodeURIComponent(req.url));
   });
   assert.equal(await (await page(`${site}/`)).text(), '/漫画');
-});
-
-// Images
-
-test('an image is passed through with the chapter as Referer', async (t) => {
-  let seen;
-  const { image, site } = await startWithSite(t, (req, res) => {
-    seen = req.headers;
-    res.writeHead(200, { 'content-type': 'image/jpg', 'content-length': png.length, 'set-cookie': 'a=b', server: 'x' }).end(png);
-  });
-  const response = await image(`${site}/1.png`, `&from=${encodeURIComponent('https://comics.test/c/1#p2')}`);
-  assert.equal(response.status, 200);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
-  assert.equal(response.headers.get('content-type'), 'image/png');
-  assert.equal(response.headers.get('content-length'), String(png.length));
-  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-  assert.match(response.headers.get('cache-control'), /^private/);
-  for (const name of ['set-cookie', 'server']) assert.equal(response.headers.get(name), null);
-  assert.equal(seen.referer, 'https://comics.test/c/1');
-  await fails(await image(`${site}/1.png`, '&from=file:///x'), 400, 'bad-link');
-});
-
-test('only real images pass, judged by their bytes', async (t) => {
-  const box = (brand) => `\0\0\0\x18ftyp${brand}\0\0\0\0mif1miaf`;
-  const good = {
-    'image/jpeg': '\xff\xd8\xff\xe0', 'image/png': png.toString('latin1'), 'image/gif': 'GIF89a',
-    'image/webp': 'RIFF\0\0\0\0WEBP', 'image/avif': box('avif'),
-  };
-  const bad = { svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', html: '<!doctype html>', video: box('isom'), empty: '' };
-  const { image, site } = await startWithSite(t, (req, res) => {
-    const name = decodeURIComponent(req.url.slice(1));
-    res.writeHead(200, { 'content-type': name === 'svg' ? 'image/svg+xml' : 'image/png' });
-    res.end(Buffer.from(good[name] ?? bad[name], 'latin1'));
-  });
-  for (const type of Object.keys(good)) {
-    const response = await image(`${site}/${encodeURIComponent(type)}`);
-    assert.equal(response.status, 200, type);
-    assert.equal(response.headers.get('content-type'), type);
-  }
-  for (const name of Object.keys(bad)) await fails(await image(`${site}/${name}`), 424, 'unreachable');
-});
-
-test('image size is limited, announced or not', async (t) => {
-  const limit = 40 * 1024 * 1024;
-  const { image, site } = await startWithSite(t, (req, res) => {
-    if (req.url === '/announced') res.writeHead(200, { 'content-length': limit + 1 });
-    res.write(png);
-    res.end(Buffer.alloc(limit + 1 - png.length));
-  });
-  await fails(await image(`${site}/announced`), 424, 'unreachable');
-  const response = await image(`${site}/unannounced`);
-  await assert.rejects(response.arrayBuffer());
-});
-
-test('a reader who leaves ends the download from the site, which waits for a slow reader', async (t) => {
-  let sent = 0;
-  let closed;
-  const siteClosed = new Promise((resolve) => { closed = resolve; });
-  const { port, cookie, site } = await startWithSite(t, async (req, res) => {
-    res.on('close', closed);
-    res.write(png);
-    const block = Buffer.alloc(256 * 1024);
-    while (!res.destroyed && sent < 39 * 1024 * 1024) {
-      sent += block.length;
-      if (!res.write(block)) await Promise.race([once(res, 'drain'), once(res, 'close')]);
-    }
-  });
-  const request = http.get({ port, path: `/api/image?url=${encodeURIComponent(site)}`, headers: { cookie } });
-  const [response] = await once(request, 'response');
-  response.pause();
-  await sleep(300);
-  assert.ok(sent < 20 * 1024 * 1024, `${sent} bytes were pulled for a reader who took none`);
-  request.destroy();
-  await siteClosed;
 });
 
 // Library
@@ -672,46 +594,52 @@ test('whatever is accepted can be exported and imported again', async (t) => {
 test('what is sent for each site is logged, without saying what was read', async (t) => {
   const lines = [];
   const usage = createUsage({ write: (line) => lines.push(line) });
-  const { call, site } = await startWithSite(t, (req, res) => {
-    if (req.url === '/secret-chapter') res.setHeader('content-type', 'text/html').end('<p>twelve</p>');
-    else if (req.url === '/gone') res.writeHead(404).end();
-    else res.end(png);
+  const { page, site } = await startWithSite(t, (req, res) => {
+    if (req.url === '/gone') res.writeHead(404).end();
+    else res.setHeader('content-type', 'text/html').end('<p>twelve</p>'.repeat(1000));
   }, { usage });
-  const from = encodeURIComponent('https://reader.test/secret-chapter');
-  const get = async (path) => (await call('GET', path)).arrayBuffer();
-  await get(`/api/page?url=${encodeURIComponent(`${site}/secret-chapter`)}`);
-  for (const n of [1, 2]) await get(`/api/image?url=${encodeURIComponent(`${site}/${n}.png`)}&from=${from}`);
-  await get(`/api/image?url=${encodeURIComponent(`${site}/gone`)}&from=${from}`);
-  usage.flush();
-  assert.deepEqual(lines.map((line) => JSON.parse(line.replace(/^usage /, ''))), [
-    { site: 'comics.test', pages: 1, images: 0, bytes: 13 },
-    { site: 'reader.test', pages: 0, images: 2, bytes: 2 * png.length },
-  ]);
-  assert.ok(!lines.join().includes('secret'));
-  usage.flush();
-  assert.equal(lines.length, 2, 'nothing is counted twice');
-});
-
-test('a WEBTOON image is asked for at the lighter quality, and nothing else is changed', async (t) => {
-  const asked = [];
-  const { call } = await start(t, {
-    lookup: async () => [publicAddress],
-    fetch: async (url) => {
-      asked.push(String(url));
-      return new Response(png, { headers: { 'content-type': 'image/png' } });
-    },
-  });
-  const links = [
-    'https://webtoon-phinf.pstatic.net/a/1.jpg?type=q90',
-    'https://webtoon-phinf.pstatic.net/a/1.jpg?type=opti',
-    'https://webtoon-phinf.pstatic.net/a/1.jpg',
-    'https://comics.test/a/1.jpg?type=q90',
-  ];
-  for (const link of links) {
-    const response = await call('GET', `/api/image?url=${encodeURIComponent(link)}`);
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('cache-control'), 'private, max-age=2592000, immutable');
+  let sent = 0;
+  for (const path of ['secret-chapter', 'secret-chapter', 'gone']) {
+    const response = await page(`${site}/${path}`);
+    if (response.ok) sent += Number(response.headers.get('content-length'));
     await response.arrayBuffer();
   }
-  assert.deepEqual(asked, ['https://webtoon-phinf.pstatic.net/a/1.jpg?type=q70', ...links.slice(1)]);
+  usage.flush();
+  assert.deepEqual(lines.map((line) => JSON.parse(line.replace(/^usage /, ''))), [
+    { site: 'comics.test', pages: 2, bytes: sent },
+  ]);
+  assert.ok(sent < 1000, 'pages are sent compressed');
+  assert.ok(!lines.join().includes('secret'));
+  usage.flush();
+  assert.equal(lines.length, 1, 'nothing is counted twice');
+});
+
+// Visitors
+
+test('a visitor may read pages, and learns nothing of the library', async (t) => {
+  const { base, site } = await startWithSite(t, (req, res) => res.end('<p>hello</p>'));
+  const response = await fetch(`${base}/api/page?url=${encodeURIComponent(site)}`);
+  assert.equal(await response.text(), '<p>hello</p>');
+  assert.equal(response.headers.get('x-library'), null);
+});
+
+test('visitors wait once they ask too much, the owner does not', async (t) => {
+  const { base, site, page } = await startWithSite(t, (req, res) => res.end('x'.repeat(100)), {
+    allowance: createAllowance({ burst: 2 }),
+  });
+  const visit = (address) => fetch(`${base}/api/page?url=${encodeURIComponent(site)}`, { headers: { 'x-forwarded-for': address } });
+  for (let i = 0; i < 2; i += 1) assert.equal((await visit('1.1.1.1')).status, 200);
+  await fails(await visit('1.1.1.1'), 429, 'slow-down');
+  assert.equal((await visit('2.2.2.2, 1.1.1.1')).status, 200, 'another visitor is not held up');
+  assert.equal((await page(site)).status, 200);
+});
+
+test('when the day is used up new links stop for visitors, the owner goes on', async (t) => {
+  const { base, site, page } = await startWithSite(t, (req, res) => res.end('x'), {
+    allowance: createAllowance({ bytesPerDay: 1 }),
+  });
+  const visit = () => fetch(`${base}/api/page?url=${encodeURIComponent(site)}`);
+  assert.equal((await visit()).status, 200);
+  await fails(await visit(), 429, 'busy-today');
+  assert.equal((await page(site)).status, 200);
 });

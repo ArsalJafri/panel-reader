@@ -2,13 +2,14 @@ import http from 'node:http';
 import { join } from 'node:path';
 import { projectRoot } from './config.js';
 import { HttpError, badRequest, notFound } from './errors.js';
-import { sendImage, sendPage } from './proxy.js';
+import { createAllowance } from './limit.js';
+import { sendPage } from './proxy.js';
 import { createSessions } from './session.js';
 import { sendStatic } from './static.js';
 import { openStore } from './store.js';
 import { createUsage } from './usage.js';
 import { createVault } from './vault.js';
-import * as validate from './validate.js';
+import * as validate from '../public/js/validate.js';
 
 const megabyte = 1024 * 1024;
 const bodyLimits = { session: 4096, import: 20 * megabyte, other: 4 * megabyte };
@@ -53,6 +54,9 @@ async function readJson(req, limit) {
   }
 }
 
+/** Who is asking, as the proxy in front of this server says. */
+const visitorOf = (req) => req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+
 /** Behind a proxy the public name may arrive as X-Forwarded-Host. A foreign page cannot set it. */
 function isForeign(req) {
   const { origin, host, 'x-forwarded-host': forwarded } = req.headers;
@@ -70,12 +74,13 @@ function isForeign(req) {
  * @param {string} [options.publicDir]
  * @param {number} [options.timeoutMs] limit for outbound requests
  * @param {object} [options.usage] see createUsage
+ * @param {object} [options.allowance] what visitors may fetch, see createAllowance
  * @param {object} [options.vault] where the library is kept for good, see createVault
  * @returns {http.Server}
  */
 export function createApp({
   passcode, dataDir, fetch, lookup, publicDir = join(projectRoot, 'public'), timeoutMs = 20_000,
-  usage = createUsage(), vault: place,
+  usage = createUsage(), allowance = createAllowance(), vault: place,
 }) {
   const store = openStore(dataDir);
   const vault = createVault(store, place);
@@ -99,8 +104,10 @@ export function createApp({
   const routes = {
     'GET /api/session': ({ res }) => sendJson(res, 200, { ok: true }),
     'DELETE /api/session': ({ req, res }) => sendNothing(res, { 'set-cookie': sessions.signOut(req) }),
-    'GET /api/page': ({ res, query }) => sendPage(res, query, outbound),
-    'GET /api/image': ({ res, query }) => sendImage(res, query, outbound),
+    'GET /api/page': async ({ req, res, query, signedIn }) => {
+      if (!signedIn) allowance.enter(visitorOf(req));
+      allowance.spend(await sendPage(req, res, query, outbound));
+    },
     'GET /api/series': ({ res }) => sendJson(res, 200, { series: store.list(), kept: vault.state() }),
     'POST /api/series': async ({ req, res }) => {
       const input = validate.newSeries(await readJson(req, bodyLimits.other));
@@ -139,13 +146,15 @@ export function createApp({
     const pattern = path.replace(/^(\/api\/series\/)[^/]+/, '$1:id');
     const method = req.method === 'HEAD' ? 'GET' : req.method;
     const key = `${method} ${pattern}`;
-    const context = { req, res, query, id };
 
-    if (Object.hasOwn(openRoutes, key)) return openRoutes[key](context);
-    if (!sessions.isSignedIn(req)) throw new HttpError(401, 'signed-out');
+    if (Object.hasOwn(openRoutes, key)) return openRoutes[key]({ req, res });
+    // Anyone may read. The library here is the owner's; a visitor's stays in their browser.
+    const signedIn = sessions.isSignedIn(req);
+    if (!signedIn && key !== 'GET /api/page') throw new HttpError(401, 'signed-out');
+    const context = { req, res, query, id, signedIn };
     const aboutLibrary = /^\/api\/(series|export|import)(\/|$)/.test(path);
     if (aboutLibrary) await vault.ready();
-    if (vault.isReady()) res.setHeader('x-library', store.libraryId);
+    if (signedIn && vault.isReady()) res.setHeader('x-library', store.libraryId);
     if (Object.hasOwn(routes, key)) {
       await routes[key](context);
       if (aboutLibrary && method !== 'GET') vault.changed();
@@ -166,7 +175,7 @@ export function createApp({
     } catch (error) {
       if (res.headersSent || res.destroyed) {
         res.destroy();
-      } else if (error instanceof HttpError) {
+      } else if (error instanceof HttpError || error instanceof validate.InvalidInput) {
         sendJson(res, error.status, { error: error.code }, error.headers);
       } else {
         console.error(error);

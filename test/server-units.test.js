@@ -10,7 +10,7 @@ import { isPublicAddress } from '../server/address.js';
 import { detectCharset } from '../server/charset.js';
 import { readConfig } from '../server/config.js';
 import { parseLink } from '../server/outbound.js';
-import { GuessLimit } from '../server/session.js';
+import { createAllowance, Limit } from '../server/limit.js';
 import { openStore } from '../server/store.js';
 
 async function tempDir(t) {
@@ -59,16 +59,28 @@ test('charset is found in the order browsers use', () => {
 
 test('wrong guesses are limited and forgiven slowly', () => {
   let time = 1_000_000;
-  const limit = new GuessLimit({ burst: 3, refillMs: 1000, now: () => time });
-  for (let i = 0; i < 3; i += 1) { limit.check(); limit.countWrong(); }
+  const limit = new Limit({ burst: 3, refillMs: 1000, now: () => time });
+  for (let i = 0; i < 3; i += 1) { limit.check(); limit.count(); }
   assert.throws(() => limit.check(), { status: 429, code: 'slow-down', headers: { 'retry-after': '1' } });
   time += 1000;
   limit.check();
-  limit.countWrong();
+  limit.count();
   assert.throws(() => limit.check(), { status: 429 });
   time += 60_000;
-  for (let i = 0; i < 3; i += 1) { limit.check(); limit.countWrong(); }
+  for (let i = 0; i < 3; i += 1) { limit.check(); limit.count(); }
   assert.throws(() => limit.check(), { status: 429 });
+});
+
+test('the allowance is new every day', () => {
+  let time = Date.UTC(2026, 0, 1, 23);
+  const allowance = createAllowance({ bytesPerDay: 100, burst: 5, now: () => time });
+  allowance.enter('a');
+  allowance.spend(99);
+  allowance.enter('a');
+  allowance.spend(1);
+  assert.throws(() => allowance.enter('b'), { status: 429, code: 'busy-today' });
+  time += 60 * 60 * 1000;
+  allowance.enter('b');
 });
 
 test('configuration needs a long passcode and a sane port', () => {
