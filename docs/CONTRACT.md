@@ -53,8 +53,8 @@ which is refused before anything is fetched.
 returning an `http.Server`, so tests can inject both. Storage sits behind `server/store.js`
 (`node:sqlite`), the only file that knows about the database.
 
-JSON in and out except where noted. Anyone may use `GET /api/page`, `POST /api/session` and
-`GET /api/health`. Every other `/api/*` route is the owner's and needs the session cookie, else 401. Errors: `{error:'<code>'}` with a
+JSON in and out except where noted. Anyone may use `GET /api/page`, `/api/picks`,
+`POST /api/links`, `POST /api/session` and `GET /api/health`. Every other `/api/*` route is the owner's and needs the session cookie, else 401. Errors: `{error:'<code>'}` with a
 fitting status. Any path that is not a file and not `/api/*` returns `index.html`.
 
 | Route | Does |
@@ -63,7 +63,10 @@ fitting status. Any path that is not a file and not `/api/*` returns `index.html
 | `GET /api/session` | `{ok:true}` or 401 |
 | `POST /api/session` `{passcode}` | sets the cookie, one year; 401 `wrong-passcode`, or 429 `slow-down` after many wrong ones. The right passcode always works |
 | `DELETE /api/session` | clears it |
-| `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`, compressed when the browser takes gzip. Errors, besides 429 `slow-down` and `busy-today` for visitors only: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 424 `unreachable` |
+| `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`, compressed when the browser takes gzip. Visitors need an `x-pass` header with a pass for that site, unless it is the site of a pick. Errors for visitors only: 403 `no-pass`, 429 `slow-down`, 429 `busy-today`. For all: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 424 `unreachable` |
+| `GET /api/picks` | `{series:[Pick]}`: the series the owner has started, most recent first |
+| `GET /api/picks/:id` | Pick with `chapters` |
+| `POST /api/links` `{url, keep}` | `{pass}` for the site of that link: for 7 days with `keep:true`, else for 10 minutes to look at it. 429 `links-used` after 3 kept a day, `tries-used` after 10 looked at, `busy-today` |
 | `GET /api/series` | `{series:[SeriesSummary], kept}`, most recently read or added first. `kept` is `saved`, `failing` while the last save did not get through, or `none` without a repository |
 | `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes cover and chapters and keeps the saved title, mode, direction, offset and progress. Returns Series |
 | `GET /api/series/:id` | Series |
@@ -77,6 +80,7 @@ fitting status. Any path that is not a file and not `/api/*` returns `index.html
 SeriesSummary = {id, sourceUrl, title, coverUrl, mode, direction, offset, chapterCount,
                  addedAt, changedAt, lastReadAt, last:null|Progress}
 Series = SeriesSummary & {chapters:Chapter[], progress:Progress[]}
+Pick = {id, sourceUrl, title, coverUrl, mode, direction, offset, chapterCount, at:null|Chapter}   // at: where the owner is
 Progress = {chapterUrl, page, pageCount, finished, updatedAt}   // times are ISO strings
 ```
 
@@ -86,7 +90,7 @@ Progress = {chapterUrl, page, pageCount, finished, updatedAt}   // times are ISO
 
 ### Surviving a wiped server
 
-This is about the owner's library; a visitor's never reaches the server.
+This is about the owner's library; what a visitor reads never reaches the server.
 A free host loses the disk on every sleep, restart and deploy, so each device keeps a copy of
 the library and puts it back. Every signed-in response carries `x-library`, a random id made
 with the database: a new id means a new, empty database. A device that sees an id it does not
@@ -122,10 +126,10 @@ Pure layout logic lives in `public/js/reader/layout.js`, with no DOM, so tests c
 
 ## shell
 
-`api.js` answers a visitor from `visitor.js`, a library in IndexedDB that follows the rules of
-`server/store.js`, and the owner from the server. Whoever has a copy of the server's library on
+`api.js` answers the owner from the server, and a visitor from `visitor.js`: at most three series
+of their own in IndexedDB, each with its pass, and their place in the picks. A pass reads
+`<until>|<host>|<signature>` (`server/pass.js`); a series is gone once its pass has run out. Whoever has a copy of the server's library on
 the device is the owner: signing in makes it, signing out deletes it. The two never mix.
-`public/js/validate.js` checks what either library takes in.
 
 Routes, using the History API: `/` library, `/owner` the passcode, linked from nowhere, `/s/:id` series, `/s/:id/read?c=<chapterUrl>&p=<n>`
 reader (p is 1-based in the URL). `public/js/api.js` is the only file that calls `fetch`. An

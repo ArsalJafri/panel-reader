@@ -19,6 +19,8 @@ const pages = new Map([
   ['https://readkagura.com/', await fixture('kagura-series')],
   ['https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html', await fixture('peppercarrot-chapter')],
   ['https://www.peppercarrot.com/en/webcomics/peppercarrot.html', await fixture('peppercarrot-series')],
+  ['https://xkcd.com/archive/', await fixture('xkcd-series')],
+  ['https://comics.example.com/series/glass-harbor/', await fixture('synthetic-ts-series')],
 ]);
 
 const drawing = (width, height, text) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
@@ -267,6 +269,74 @@ const scenarios = {
       assert.equal(await page.getByRole('button', { name: 'Sign out' }).count(), 0);
       assert.deepEqual(problems, []);
     } finally { await context.close(); await server.stop(); }
+  },
+
+  async 'a visitor reads what the owner reads, and the owner’s place stays'() {
+    const server = await startServer();
+    const { page, problems, context } = await visit({ viewport: { width: 1440, height: 900 } });
+    const json = { 'content-type': 'application/json' };
+    try {
+      const entered = await fetch(`${server.base}/api/session`, { method: 'POST', headers: json, body: JSON.stringify({ passcode }) });
+      const cookie = entered.headers.get('set-cookie').split(';')[0];
+      const owner = async (method, path, body) => (await fetch(server.base + path, { method, headers: { ...json, cookie }, body: body && JSON.stringify(body) }));
+      const { id } = await (await owner('POST', '/api/series', {
+        sourceUrl: 'https://readkagura.com/', title: 'Kagurabachi', coverUrl: 'https://readkagura.com/cover.jpg', mode: 'spread', direction: 'rtl',
+        chapters: [{ url: chapterOne, label: 'Chapter 1: Mission', number: 1 }, { url: 'https://readkagura.com/manga/kagurabachi-chapter-2-heaps/', label: 'Chapter 2: Heaps', number: 2 }],
+      })).json();
+      await owner('PUT', `/api/series/${id}/progress`, { chapterUrl: chapterOne, page: 40, pageCount: 52 });
+      const before = await (await owner('GET', `/api/series/${id}`)).json();
+
+      await page.goto(`${server.base}/`);
+      await page.getByRole('heading', { name: 'What I am currently reading' }).waitFor();
+      await page.getByText('I am on Chapter 1').waitFor();
+      await page.getByText('3 of 3 free').waitFor();
+      assert.equal(await page.getByRole('button', { name: /^Remove / }).count(), 0);
+      await page.waitForTimeout(900);
+      await shot(page, 'visitor-shelf');
+      await page.getByRole('link', { name: /^Start reading/ }).first().click();
+      await until(page, 1);
+      await page.locator('.reader img').first().waitFor();
+      await page.keyboard.press('ArrowLeft');
+      await until(page, 2);
+      await page.waitForTimeout(1500);
+      await page.goto(`${server.base}/`);
+      await page.getByText('Page 2 of 52').waitFor();
+      await page.getByText('3 of 3 free').waitFor();
+      await page.goto(`${server.base}/s/${id}`);
+      await page.getByText('Continue').first().waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Remove from library' }).count(), 0);
+      assert.deepEqual(await (await owner('GET', `/api/series/${id}`)).json(), before);
+      assert.deepEqual(problems, []);
+    } finally { await context.close(); await server.stop(); }
+  },
+
+  async 'a visitor has three places and three new links a day, in a private window too'() {
+    const server = await startServer();
+    const { defaultBrowserType, ...phone } = devices['iPhone 13'];
+    const { page, problems, context } = await visit(phone);
+    let other;
+    try {
+      for (const link of ['https://readkagura.com/', 'https://www.peppercarrot.com/en/webcomics/peppercarrot.html', 'https://xkcd.com/archive/']) {
+        await paste(page, server.base, link);
+        await page.waitForURL(/\/s\//);
+      }
+      await paste(page, server.base, 'https://comics.example.com/series/glass-harbor/');
+      await page.getByText('You can keep 3 series here.').waitFor();
+      await page.getByText('0 of 3 free').waitFor();
+      assert.equal(await page.getByText('7 days left').count(), 3);
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(output, 'phone-three-links.png'), fullPage: true });
+      await page.getByRole('button', { name: /^Remove / }).first().click();
+      await page.getByText('1 of 3 free').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('textbox').first().fill('https://comics.example.com/series/glass-harbor/');
+      await page.getByRole('textbox').first().press('Enter');
+      await page.getByText('That was the third new link today.').waitFor();
+      other = await visit(phone);
+      await paste(other.page, server.base, 'https://comics.example.com/series/glass-harbor/');
+      await other.page.getByText('That was the third new link today.').waitFor();
+      assert.deepEqual([...problems, ...other.problems], []);
+    } finally { await context.close(); await other?.context.close(); await server.stop(); }
   },
 
   async 'a WEBTOON link says why it does not open'() {

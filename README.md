@@ -2,8 +2,9 @@
 
 Paste a link to a comic, manga or manhwa and read it as a proper digital comic book.
 
-Anyone can read; a visitor's library stays in their browser. The owner signs in at `/owner` and
-has a library on the server.
+Anyone can read what the owner is reading, and up to three links of their own for seven days.
+What a visitor reads stays in their browser. The owner signs in at `/owner` and has a library on
+the server.
 
 A small Node server (`server/`) serves the static app in `public/`, fetches pages and keeps
 the owner's library in one SQLite file. Images always come straight from their site. Page extraction runs in the browser (`public/js/extract/`).
@@ -18,7 +19,8 @@ npm test
 
 Live at https://panel-reader-02sw.onrender.com (Render, free plan). Every push to `main` deploys.
 Check it with `node test/e2e/live.mjs <address>`.
-The host allows 5 GB of traffic a month. Visitors may fetch 100 MB of pages a day (`server/limit.js`). `npm run usage` adds up the log by site.
+The host allows 5 GB of traffic a month. `server/limit.js` holds what
+visitors may use of it. `npm run usage` adds up the log by site.
 
 It runs anywhere Node 24 or Docker runs. Settings: `PASSCODE`, `PORT`, `DATA_DIR`,
 and for a host that loses its disk `LIBRARY_REPO` (`owner/name` of a private GitHub repository
