@@ -1,20 +1,29 @@
 /**
- * The library of a visitor, who has no account: kept in this browser and nowhere else. It gives
- * the answers and follows the merge rules of server/store.js, which keeps the owner's.
+ * What a visitor reads, kept in this browser and nowhere else: up to three series of their own,
+ * each for as long as its pass lasts, and their place in the series the owner shows. The answers
+ * look like those of server/store.js, which keeps the owner's library.
  */
 import { ApiError } from './error.js';
-import { InvalidInput, library as checkLibrary } from './validate.js';
+import { sameSite } from './extract/url.js';
 
-const maxRemoved = 5000;
-const empty = { version: 1, series: [], removed: [] };
+export const SLOTS = 3;
+
+const empty = { series: [] };
 const newer = (a, b) => ((a ?? '') > (b ?? '') ? a : b);
 const newestFirst = (a, b) => (a.updatedAt < b.updatedAt ? 1 : -1);
-const lastActive = ({ addedAt, changedAt, lastReadAt }) => [addedAt, changedAt, lastReadAt ?? ''].sort().at(-1);
 const newId = () => [...crypto.getRandomValues(new Uint8Array(8))]
   .map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
-const summary = ({ chapters, progress, ...rest }) => ({ ...rest, chapterCount: chapters.length, last: progress[0] ?? null });
+/** A pass reads "<until>|<host>|<signature>", see server/pass.js. */
+export const untilOf = (pass) => Number(pass.split('|')[0]);
+export const covers = (pass, url, now) =>
+  untilOf(pass) > now && sameSite(`https://${pass.split('|')[1]}`, url);
+
+const summary = ({ chapters, progress, pass, ...rest }) => ({
+  ...rest, chapterCount: chapters.length, last: progress[0] ?? null, ...(pass ? { until: untilOf(pass) } : {}),
+});
 const whole = (series) => ({ ...summary(series), chapters: series.chapters, progress: series.progress });
+const longer = (a, b) => (b.length >= a.length ? b : a);
 
 function withProgress(series, entry) {
   const known = series.progress.find(({ chapterUrl }) => chapterUrl === entry.chapterUrl);
@@ -27,129 +36,122 @@ function withProgress(series, entry) {
   };
 }
 
-const withRemoval = (removed, { sourceUrl, removedAt }) => {
-  const known = removed.find((entry) => entry.sourceUrl === sourceUrl);
-  return [{ sourceUrl, removedAt: newer(removedAt, known?.removedAt) }, ...removed.filter((entry) => entry !== known)]
-    .slice(0, maxRemoved);
-};
-
-function mergeSeries(known, series) {
-  const settings = known && series.changedAt <= known.changedAt ? known : series;
-  const merged = {
-    ...settings,
-    id: known?.id ?? newId(),
-    sourceUrl: series.sourceUrl,
-    addedAt: newer(series.addedAt, known?.addedAt),
-    lastReadAt: newer(series.lastReadAt, known?.lastReadAt) ?? null,
-    chapters: series.chapters.length > (known?.chapters.length ?? -1) ? series.chapters : known.chapters,
-    progress: known?.progress ?? [],
-  };
-  return series.progress.reduce(withProgress, merged);
-}
-
 /**
  * @param {object} parts
  * @param {object} parts.store see deviceStore in backup.js
  * @param {() => string} parts.time now, by the server's clock
+ * @param {(url:string) => Promise<string>} parts.askPass a pass to keep a new link, or throws
  */
-export function createVisitorLibrary({ store, time }) {
-  // A library that cannot be read must never look like an empty one.
+export function createVisitorLibrary({ store, time, askPass }) {
+  const now = () => Date.parse(time());
+  /** Whatever has run out is gone from here on, and really deleted with the next change. */
+  const current = (data) => {
+    const series = (data ?? empty).series.filter(({ pick, pass }) => pick || untilOf(pass) > now());
+    return { series };
+  };
+  // What cannot be read must never look like nothing.
   const closed = () => { throw new ApiError('library-closed'); };
-  const read = async () => (await store.read().catch(closed)) ?? empty;
-  const update = (apply) => store.update((data) => apply(data ?? empty)).catch(closed);
+  const read = async () => current(await store.read().catch(closed)).series;
+  const update = (apply) => store.update((data) => ({ series: apply(current(data).series) })).catch(closed);
 
   /** Changes one series and gives it back in full, or throws when it is not there. */
   async function change(id, apply) {
     let changed = null;
-    await update((data) => {
-      const known = data.series.find((series) => series.id === id);
-      if (!known) return data;
-      changed = apply(known);
-      return { ...data, series: data.series.map((series) => (series === known ? changed : series)) };
-    });
+    await update((list) => list.map((series) => {
+      if (series.id !== id) return series;
+      changed = apply(series);
+      return changed;
+    }));
     if (!changed) throw new ApiError('not-found', 404);
     return whole(changed);
   }
 
+  const own = (list) => list.filter(({ pick }) => !pick);
+
   return {
-    async list() {
+    /** The owner's picks with this visitor's place in them, then the visitor's own series. */
+    async list(picks) {
+      const list = await read();
       const recent = (series) => newer(series.addedAt, series.lastReadAt);
-      return (await read()).series.toSorted((a, b) => (recent(a) < recent(b) ? 1 : -1)).map(summary);
+      const mine = own(list).toSorted((a, b) => (recent(a) < recent(b) ? 1 : -1)).map(summary);
+      if (!picks) return mine;
+      const kept = new Set(picks.map(({ id }) => id));
+      const isGone = ({ pick, id }) => pick && !kept.has(id);
+      if (list.some(isGone)) await update((latest) => latest.filter((series) => !isGone(series)));
+      const known = new Map(list.map((series) => [series.id, series]));
+      return [...picks.map((pick) => ({
+        ...pick, pick: true, last: known.get(pick.id)?.progress[0] ?? null,
+      })), ...mine];
     },
 
     async get(id) {
-      const found = (await read()).series.find((series) => series.id === id);
-      if (!found) throw new ApiError('not-found', 404);
-      return whole(found);
+      const found = (await read()).find((series) => series.id === id);
+      return found ? whole(found) : null;
     },
 
-    /** Adds a series, or refreshes cover and chapters of the one with the same sourceUrl. */
-    async save(input) {
+    passes: async () => (await read()).flatMap(({ pass }) => pass ?? []),
+
+    /** Files a series of the owner's here, so that the visitor has a place of their own in it. */
+    async savePick(pick) {
       let saved;
-      await update((data) => {
-        const known = data.series.find(({ sourceUrl }) => sourceUrl === input.sourceUrl);
-        const at = time();
-        saved = known
-          ? {
-            ...known,
-            coverUrl: input.coverUrl ?? known.coverUrl,
-            chapters: input.chapters.length ? input.chapters : known.chapters,
-          }
-          : {
-            id: newId(), sourceUrl: input.sourceUrl, title: input.title, coverUrl: input.coverUrl ?? null,
-            mode: input.mode, direction: input.direction, offset: input.offset ?? 0,
-            addedAt: at, changedAt: at, lastReadAt: null, chapters: input.chapters, progress: [],
-          };
-        return { ...data, series: [saved, ...data.series.filter((series) => series !== known)] };
+      await update((list) => {
+        const known = list.find(({ id }) => id === pick.id);
+        saved = {
+          ...pick, lastReadAt: null, progress: [], ...known,
+          title: pick.title, coverUrl: pick.coverUrl, at: pick.at, pick: true,
+          chapters: longer(known?.chapters ?? [], pick.chapters),
+        };
+        return [saved, ...list.filter((series) => series !== known)];
       });
       return whole(saved);
     },
 
+    /** Adds a series when there is room, or refreshes the one with the same sourceUrl. */
+    async save(input) {
+      const isSame = ({ sourceUrl }) => sourceUrl === input.sourceUrl;
+      const hasRoom = (list) => own(list).length < SLOTS;
+      const before = await read();
+      let pass = null;
+      if (!before.some(isSame)) {
+        if (!hasRoom(before)) throw new ApiError('slots-full');
+        pass = await askPass(input.sourceUrl);
+      }
+      let saved = null;
+      await update((list) => {
+        const known = list.find(isSame);
+        if (known) {
+          saved = {
+            ...known,
+            coverUrl: input.coverUrl ?? known.coverUrl,
+            chapters: input.chapters.length ? input.chapters : known.chapters,
+          };
+        } else if (pass && hasRoom(list)) {     // another tab may have been quicker
+          saved = {
+            id: newId(), sourceUrl: input.sourceUrl, title: input.title, coverUrl: input.coverUrl ?? null,
+            mode: input.mode, direction: input.direction, offset: input.offset ?? 0, pass,
+            addedAt: time(), lastReadAt: null, chapters: input.chapters, progress: [],
+          };
+        } else return list;
+        return [saved, ...list.filter((series) => series !== known)];
+      });
+      if (!saved) throw new ApiError('slots-full');
+      return whole(saved);
+    },
+
     /** Any of title, coverUrl, mode, direction and offset. */
-    change: (id, settings) => change(id, (series) => ({ ...series, ...settings, changedAt: time() })),
+    change: (id, settings) => change(id, (series) => ({ ...series, ...settings })),
 
     progress: (id, { chapterUrl, page, pageCount, updatedAt = time() }) => change(id, (series) =>
       withProgress(series, { chapterUrl, page, pageCount, finished: page === pageCount - 1, updatedAt })),
 
     async remove(id) {
-      let gone;
-      await update((data) => {
-        gone = data.series.find((series) => series.id === id);
-        return gone ? {
-          ...data,
-          series: data.series.filter((series) => series !== gone),
-          removed: withRemoval(data.removed, { sourceUrl: gone.sourceUrl, removedAt: time() }),
-        } : data;
-      });
+      let gone = false;
+      await update((list) => list.filter((series) => {
+        if (series.id !== id) return true;
+        gone = true;
+        return false;
+      }));
       if (!gone) throw new ApiError('not-found', 404);
-    },
-
-    /** The whole library as the text of a file, in the format of the server's export. */
-    async exportAll() {
-      const data = await read();
-      return JSON.stringify({ ...data, series: data.series.map(whole) });
-    },
-
-    /** Merges by sourceUrl. Of progress, settings and removals, whichever is newer wins. */
-    async importAll(text) {
-      let parsed;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        throw new InvalidInput();
-      }
-      const incoming = checkLibrary(parsed);
-      await update((data) => {
-        const removed = incoming.removed.reduce(withRemoval, data.removed);
-        const removedAt = new Map(removed.map((entry) => [entry.sourceUrl, entry.removedAt]));
-        const stays = (series) => lastActive(series) > (removedAt.get(series.sourceUrl) ?? '');
-        const merged = new Map(data.series.filter(stays).map((series) => [series.sourceUrl, series]));
-        for (const series of incoming.series.filter(stays)) {
-          merged.set(series.sourceUrl, mergeSeries(merged.get(series.sourceUrl), series));
-        }
-        return { ...data, series: [...merged.values()], removed };
-      });
-      return { imported: incoming.series.length };
     },
   };
 }

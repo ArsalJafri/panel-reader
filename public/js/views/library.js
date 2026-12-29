@@ -5,9 +5,10 @@ import { cover } from './cover.js';
 import { createDiscard } from './discard.js';
 import { divider, titleSize } from './divider.js';
 import { openPasted } from './open.js';
-import { appMessage, count, KEPT, linkMessage, STEPS } from './messages.js';
+import { appMessage, count, daysLeft, KEPT, linkMessage, STEPS } from './messages.js';
 import { chapterName, continueTarget, isMidway, seriesFraction } from './progress.js';
 import { linkIn, readerPath, seriesPath } from './routes.js';
+import { SLOTS } from '../visitor.js';
 
 const EXAMPLE = 'https://www.peppercarrot.com/en/webcomics/peppercarrot.html';
 
@@ -25,6 +26,9 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
   const signOutButton = h('button', {
     class: 'quiet', type: 'button', hidden: true, 'aria-describedby': 'sign-out-help', onclick: signOut,
   }, 'Sign out');
+  const importButton = h('button', { class: 'quiet', type: 'button', onclick: () => file.click() }, 'Import library');
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: bringIn });
+  let isVisitor = false;
   const keptNote = h('p', { class: 'footer-small', id: 'sign-out-help' });
   root.append(
     h('div', { class: 'sunburst', 'aria-hidden': 'true' }),
@@ -36,9 +40,12 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
     shelf.replaceChildren(waiting('Opening the library'));
     try {
       await Promise.all([saver.settled(), discard.finish()]);
-      const { series, kept } = await api.listLibrary(signal);
+      const { series, kept, hasPicks } = await api.listLibrary(signal);
+      isVisitor = kept === 'browser';
+      if (hasPicks === false) note.textContent = 'What I am currently reading cannot be shown right now.';
       keptNote.textContent = KEPT[kept];
-      signOutButton.hidden = kept === 'browser';
+      signOutButton.hidden = isVisitor;
+      importButton.hidden = isVisitor;
       keptNote.classList.toggle('is-trouble', kept === 'failing');
       draw(series, { entering: true });
     } catch (error) {
@@ -49,9 +56,12 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
   }
 
   function draw(list, { entering = false } = {}) {
-    shelf.replaceChildren(list.length ? box(list, signal, (series) => takeOff(series, list)) : emptyBox(opener.start));
+    const remove = (series) => takeOff(series, list);
+    if (!list.length) shelf.replaceChildren(emptyBox(opener.start));
+    else if (isVisitor) shelf.replaceChildren(...visitorShelf(list, signal, remove, opener.focus));
+    else shelf.replaceChildren(box(list, signal, remove));
     shelf.classList.toggle('is-entering', entering);
-    exportLink.hidden = !list.length;
+    exportLink.hidden = isVisitor || !list.length;
   }
 
   function takeOff(series, list) {
@@ -82,12 +92,11 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
   }, { signal });
 
   function footer() {
-    const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: bringIn });
     return h('footer', { class: 'footer' },
       note,
       h('div', { class: 'footer-actions' },
         exportLink,
-        h('button', { class: 'quiet', type: 'button', onclick: () => file.click() }, 'Import library'),
+        importButton,
         file,
         signOutButton),
       keptNote);
@@ -155,7 +164,8 @@ function buildOpener({ signal, navigate }) {
   });
   const button = h('button', { class: 'button', type: 'submit' }, 'Open');
   const help = h('div', { class: 'opener-help', id: 'link-help' });
-  const hint = () => h('p', null, 'A chapter opens straight away. A series opens its list of chapters.');
+  const hint = () => h('p', null, 'A chapter opens straight away. A series opens its list of chapters.',
+    api.isSignedIn() ? '' : ` You can keep ${SLOTS} series here, for 7 days each.`);
   help.append(hint());
 
   const node = h('form', { class: 'opener', novalidate: true, onsubmit: submit },
@@ -214,16 +224,42 @@ function buildOpener({ signal, navigate }) {
     }
   }
 
-  return { node, start };
+  return {
+    node,
+    start,
+    focus() {
+      window.scrollTo(0, 0);
+      input.focus({ preventScroll: true });
+    },
+  };
 }
 
 /* The shelf */
+
+/** What the owner is reading, and beside it the places for the visitor's own links. */
+function visitorShelf(list, signal, takeOff, onPaste) {
+  const picks = list.filter(({ pick }) => pick);
+  const own = list.filter(({ pick }) => !pick);
+  const free = SLOTS - own.length;
+  const updates = [];
+  const places = h('ul', { class: 'box box-own' },
+    own.map((series) => h('li', { class: 'slot' }, slot(series, updates, takeOff))),
+    Array.from({ length: free }, () => h('li', { class: 'slot' },
+      h('button', { class: 'vacant', type: 'button', onclick: onPaste }, 'Paste a link'))));
+  fillIn(own, updates, signal);
+  return [
+    picks.length > 0 && h('h2', { class: 'shelf-title' }, 'What I am currently reading'),
+    picks.length > 0 && box(picks, signal, takeOff),
+    h('h2', { class: 'shelf-title' }, 'Try your own link', h('small', null, `${free} of ${SLOTS} free`)),
+    places,
+  ].filter(Boolean);
+}
 
 function box(list, signal, takeOff) {
   const [first, ...rest] = list;
   const updates = [];
   const node = h('ul', { class: `box ${rest.length >= 4 ? 'box-full' : 'box-few'}` },
-    h('li', { class: 'front' }, front(first, updates), discardButton(first, takeOff)),
+    h('li', { class: 'front' }, front(first, updates), first.pick ? '' : discardButton(first, takeOff)),
     rest.map((series) => h('li', { class: 'slot' }, slot(series, updates, takeOff))));
   [...node.children].forEach((item, i) => item.style.setProperty('--i', String(i)));
   fillIn(list, updates, signal);
@@ -265,7 +301,8 @@ function slot(series, updates, takeOff) {
   const action = h('span', { class: 'wall-action' });
   const place = h('span', { class: 'wall-place' });
   const bar = meter(0);
-  const wall = h('a', { class: 'wall', href: readerPath(series.id) }, bar, action, place);
+  const left = series.until && h('span', { class: 'wall-left' }, daysLeft(series.until, Date.parse(api.time())));
+  const wall = h('a', { class: 'wall', href: readerPath(series.id) }, bar, action, place, left);
   const show = (full) => {
     const words = describe(series, full);
     action.textContent = words.action;
@@ -281,7 +318,7 @@ function slot(series, updates, takeOff) {
       h('a', { class: 'slot-divider', href: seriesPath(series.id), title: series.title },
         h('h2', { class: 'tab' }, h('span', null, series.title)),
         h('div', { class: 'slot-card' }, cover(series))),
-      discardButton(series, takeOff)),
+      series.pick ? '' : discardButton(series, takeOff)),
     wall,
   ];
 }
@@ -294,7 +331,7 @@ function describe(summary, full) {
     return {
       action: summary.chapterCount ? 'Start reading' : 'Open',
       href: summary.chapterCount ? readerPath(summary.id) : seriesPath(summary.id),
-      chapter: summary.chapterCount ? chapters : 'No chapters found yet',
+      chapter: summary.at ? `I am on ${chapterName(summary.at)}` : summary.chapterCount ? chapters : 'No chapters found yet',
       page: '', place: '', fraction: 0,
     };
   }
@@ -352,7 +389,7 @@ function emptyBox(start) {
     h('div', { class: 'divider-tab tab' }, h('h2', { class: 'title-short' }, 'Nothing filed yet')),
     h('div', { class: 'divider-card on-board' },
       h('div', { class: 'divider-text' },
-        h('p', null, 'Find a comic, manga or manhwa in your browser, copy its address and paste it above. The series is then filed here, and your page is kept.'),
+        h('p', null, 'Find a comic, manga or manhwa in your browser, copy its address and paste it above. It is then kept here for you, with the page you are on.'),
         h('p', null, 'To see how it works, open Pepper&Carrot, a free comic by David Revoy.'),
         h('div', { class: 'actions' },
           h('button', { class: 'button', type: 'button', onclick: () => { window.scrollTo(0, 0); start(EXAMPLE); } },

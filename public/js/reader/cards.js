@@ -25,6 +25,8 @@ const REASONS = {
   'bad-link': 'The link to this chapter isn’t a web address Panel Reader can open.',
   'not-found': 'The site says this page doesn’t exist.',
   blocked: 'The site refused to send the page.',
+  'no-pass': 'This link has run out. Paste it again to keep reading.',
+  'library-unreachable': 'This series can’t be reached right now. Try again in a moment.',
   webtoon: 'WEBTOON shows its images on its own pages only.',
   'slow-down': 'That was a lot of chapters at once. Wait a few seconds, then try again.',
   'busy-today': 'This free reader has fetched all it may for today. Try again tomorrow.',

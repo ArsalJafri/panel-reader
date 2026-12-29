@@ -32,14 +32,26 @@ const dayMs = 24 * 60 * 60 * 1000;
 const maxVisitors = 10_000;
 
 /**
- * What visitors may fetch. The host allows only so much traffic a month and then stops the whole
- * site, so new links stop for the day long before that. The count starts again with the server.
- * An address can be made up, so the limit per visitor is for the careless; the day's is for all.
+ * What visitors may do. The host allows only so much traffic a month and then stops the whole
+ * site, so visitors stop for the day long before that. Counted per connection, which a private
+ * window does not change, in memory only: the count starts again every day and with the server.
  */
-export function createAllowance({ bytesPerDay = 100_000_000, burst = 30, refillMs = 4000, now = Date.now } = {}) {
+export function createAllowance({
+  bytesPerDay = 100_000_000, linksPerDay = 3, triesPerDay = 10, burst = 30, refillMs = 4000, now = Date.now,
+} = {}) {
   let day = 0;
   let sent = 0;
   let visitors = new Map();
+
+  function visitor(connection) {
+    today();
+    if (sent >= bytesPerDay) throw new HttpError(429, 'busy-today');
+    if (!visitors.has(connection)) {
+      if (visitors.size >= maxVisitors) visitors = new Map();
+      visitors.set(connection, { pages: new Limit({ burst, refillMs, now }), tries: 0, links: 0 });
+    }
+    return visitors.get(connection);
+  }
 
   function today() {
     const current = Math.floor(now() / dayMs);
@@ -50,17 +62,22 @@ export function createAllowance({ bytesPerDay = 100_000_000, burst = 30, refillM
   }
 
   return {
-    /** Throws when this visitor has to wait. */
-    enter(address) {
-      today();
-      if (sent >= bytesPerDay) throw new HttpError(429, 'busy-today');
-      if (!visitors.has(address)) {
-        if (visitors.size >= maxVisitors) visitors = new Map();
-        visitors.set(address, new Limit({ burst, refillMs, now }));
-      }
-      const limit = visitors.get(address);
-      limit.check();
-      limit.count();
+    /** Each of these counts one, or throws when there is none left. */
+    page(connection) {
+      const { pages } = visitor(connection);
+      pages.check();
+      pages.count();
+    },
+    /** A link that may turn out not to be a comic. */
+    tryLink(connection) {
+      const known = visitor(connection);
+      if (known.tries >= triesPerDay) throw new HttpError(429, 'tries-used');
+      known.tries += 1;
+    },
+    keepLink(connection) {
+      const known = visitor(connection);
+      if (known.links >= linksPerDay) throw new HttpError(429, 'links-used');
+      known.links += 1;
     },
     spend(bytes) {
       today();

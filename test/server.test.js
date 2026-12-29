@@ -616,30 +616,81 @@ test('what is sent for each site is logged, without saying what was read', async
 
 // Visitors
 
-test('a visitor may read pages, and learns nothing of the library', async (t) => {
+const read = (base, url, headers = {}) => fetch(`${base}/api/page?url=${encodeURIComponent(url)}`, { headers });
+const askLink = (base, body, headers = {}) => fetch(`${base}/api/links`, {
+  method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+});
+const passFor = async (base, url, headers) => (await (await askLink(base, { url, keep: true }, headers)).json()).pass;
+
+test('a visitor reads the site a pass is for and no other, and learns nothing of the library', async (t) => {
   const { base, site } = await startWithSite(t, (req, res) => res.end('<p>hello</p>'));
-  const response = await fetch(`${base}/api/page?url=${encodeURIComponent(site)}`);
+  await fails(await read(base, site), 403, 'no-pass');
+  const pass = await passFor(base, site);
+  const response = await read(base, `${site}/chapter/2`, { 'x-pass': pass });
   assert.equal(await response.text(), '<p>hello</p>');
   assert.equal(response.headers.get('x-library'), null);
+  await fails(await read(base, 'https://other.test/', { 'x-pass': pass }), 403, 'no-pass');
+  const [until, host, signature] = pass.split('|');
+  assert.ok(Math.abs(Number(until) - Date.now() - 7 * 24 * 60 * 60 * 1000) < 5000);
+  for (const forged of [`${Number(until) + 1}|${host}|${signature}`, `${until}|other.test|${signature}`, `${until}|${host}|`, 'x', '||']) {
+    await fails(await read(base, host === 'x' ? site : 'https://other.test/', { 'x-pass': forged }), 403, 'no-pass');
+    await fails(await read(base, site, { 'x-pass': forged }), 403, 'no-pass');
+  }
+});
+
+test('three new links a day for one connection, whatever window or header', async (t) => {
+  const { base, site } = await startWithSite(t, (req, res) => res.end('x'));
+  const from = (address, more) => ({ 'cf-connecting-ip': address, ...more });
+  for (let i = 0; i < 3; i += 1) assert.equal((await askLink(base, { url: site, keep: true }, from('1.1.1.1'))).status, 200);
+  await fails(await askLink(base, { url: site, keep: true }, from('1.1.1.1', { 'x-forwarded-for': '7.7.7.7' })), 429, 'links-used');
+  assert.equal((await askLink(base, { url: site, keep: true }, from('2.2.2.2'))).status, 200);
+  for (let i = 0; i < 10; i += 1) assert.equal((await askLink(base, { url: site }, from('1.1.1.1'))).status, 200, 'looking is not keeping');
+  await fails(await askLink(base, { url: site }, from('1.1.1.1')), 429, 'tries-used');
+  await fails(await askLink(base, { url: 'nonsense' }), 400, 'bad-link');
+  await fails(await askLink(base, { url: site }, { origin: 'https://evil.test' }), 403, 'foreign-origin');
+});
+
+test('visitors see what the owner reads, without when or which page, and cannot change it', async (t) => {
+  const { base, call, site } = await startWithSite(t, (req, res) => res.end('x'));
+  const make = async (name) => (await (await call('POST', '/api/series', newSeries({ sourceUrl: `${site}/${name}`, title: name }))).json()).id;
+  const reading = await make('reading');
+  const unread = await make('unread');
+  await fails(await read(base, site), 403, 'no-pass');
+  await call('PUT', `/api/series/${reading}/progress`, { chapterUrl: chapter(2).url, page: 4, pageCount: 20 });
+  const { series } = await (await fetch(`${base}/api/picks`)).json();
+  assert.deepEqual(series.map(({ title }) => title), ['reading']);
+  assert.deepEqual(series[0].at, chapter(2));
+  const keys = ['at', 'chapterCount', 'coverUrl', 'direction', 'id', 'mode', 'offset', 'sourceUrl', 'title'];
+  assert.deepEqual(Object.keys(series[0]).sort(), keys);
+  const full = await (await fetch(`${base}/api/picks/${reading}`)).json();
+  assert.deepEqual(Object.keys(full).sort(), [...keys, 'chapters'].sort());
+  assert.equal(full.chapters.length, 2);
+  await fails(await fetch(`${base}/api/picks/${unread}`), 404, 'not-found');
+  for (const [method, path] of [['PUT', `/api/series/${reading}/progress`], ['DELETE', `/api/series/${reading}`], ['DELETE', `/api/picks/${reading}`]]) {
+    assert.equal((await fetch(base + path, { method })).status, 401, `${method} ${path}`);
+  }
+  assert.equal((await read(base, `${site}/c/1`)).status, 200, 'its site needs no pass');
 });
 
 test('visitors wait once they ask too much, the owner does not', async (t) => {
   const { base, site, page } = await startWithSite(t, (req, res) => res.end('x'.repeat(100)), {
     allowance: createAllowance({ burst: 2 }),
   });
-  const visit = (address) => fetch(`${base}/api/page?url=${encodeURIComponent(site)}`, { headers: { 'x-forwarded-for': address } });
+  const pass = await passFor(base, site);
+  const visit = (address) => read(base, site, { 'x-pass': pass, 'x-forwarded-for': address });
   for (let i = 0; i < 2; i += 1) assert.equal((await visit('1.1.1.1')).status, 200);
   await fails(await visit('1.1.1.1'), 429, 'slow-down');
   assert.equal((await visit('2.2.2.2, 1.1.1.1')).status, 200, 'another visitor is not held up');
   assert.equal((await page(site)).status, 200);
 });
 
-test('when the day is used up new links stop for visitors, the owner goes on', async (t) => {
+test('when the day is used up visitors stop, the owner goes on', async (t) => {
   const { base, site, page } = await startWithSite(t, (req, res) => res.end('x'), {
     allowance: createAllowance({ bytesPerDay: 1 }),
   });
-  const visit = () => fetch(`${base}/api/page?url=${encodeURIComponent(site)}`);
-  assert.equal((await visit()).status, 200);
-  await fails(await visit(), 429, 'busy-today');
+  const pass = await passFor(base, site);
+  assert.equal((await read(base, site, { 'x-pass': pass })).status, 200);
+  await fails(await read(base, site, { 'x-pass': pass }), 429, 'busy-today');
+  await fails(await askLink(base, { url: site }), 429, 'busy-today');
   assert.equal((await page(site)).status, 200);
 });

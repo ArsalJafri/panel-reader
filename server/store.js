@@ -92,7 +92,7 @@ function migrate(db) {
   }
 }
 
-/** The library. Expects input that public/js/validate.js has already checked. */
+/** The library. Expects input that server/validate.js has already checked. */
 export function openStore(dataDir) {
   mkdirSync(dataDir, { recursive: true });
   const db = new DatabaseSync(join(dataDir, 'panel-reader.db'));

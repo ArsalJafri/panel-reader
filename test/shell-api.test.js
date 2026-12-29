@@ -91,6 +91,7 @@ function tools({ known = [], chapter = null } = {}) {
     },
     api: {
       listSeries: async () => known,
+      tryLink: async () => {},
       getSeries: async (id) => known.find((series) => series.id === id),
       fetchPage: async (url) => { calls.push(`page ${url}`); return { html: '', finalUrl: url }; },
       saveSeries: async (series) => {

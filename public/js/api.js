@@ -2,7 +2,7 @@
 import { createBackup, deviceStore } from './backup.js';
 import { createClock } from './clock.js';
 import { ApiError } from './error.js';
-import { createVisitorLibrary } from './visitor.js';
+import { covers, createVisitorLibrary } from './visitor.js';
 
 export { ApiError };
 
@@ -24,7 +24,12 @@ export const { time } = clock;
 
 const copy = deviceStore();
 const backup = createBackup({ request, store: copy, time });
-const visitor = createVisitorLibrary({ store: deviceStore('panel-reader-visitor'), time });
+const askPass = async (url, keep, signal) =>
+  (await json('/api/links', { method: 'POST', body: { url, keep }, signal })).pass;
+const visitor = createVisitorLibrary({
+  store: deviceStore('panel-reader-visitor'), time, askPass: (url) => askPass(url, true),
+});
+let trials = [];   // passes of a few minutes, for links that are only being looked at
 
 // The owner's library is on the server, with a copy on this device. Everyone else is a visitor.
 let isOwner = false;
@@ -39,7 +44,7 @@ export async function start() {
  * One request, and for reads as many as a waking server needs: its host answers 502 to 504, or
  * the browser gives up on the connection first. A failure at once is no sleeping server.
  */
-async function request(path, { method = 'GET', body, signal, keepalive } = {}) {
+async function request(path, { method = 'GET', body, headers, signal, keepalive } = {}) {
   const started = Date.now();
   const mayRepeat = () => method === 'GET' && Date.now() - started < WAKING;
   for (;;) {
@@ -50,7 +55,7 @@ async function request(path, { method = 'GET', body, signal, keepalive } = {}) {
         signal,
         keepalive,
         credentials: 'same-origin',
-        headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+        headers: body === undefined ? headers : { 'content-type': 'application/json' },
         body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
       });
     } catch (error) {
@@ -95,9 +100,22 @@ export async function signOut() {
   isOwner = false;
 }
 
+/** The pass that lets this visitor read there, if any. The owner's own series need none. */
+async function passFor(url) {
+  const now = Date.parse(time());
+  return [...await visitor.passes(), ...trials].find((pass) => covers(pass, url, now));
+}
+
+/** Before reading from a link that was just pasted. */
+export async function tryLink(url, signal) {
+  if (isOwner || await passFor(url)) return;
+  trials = [await askPass(url, false, signal), ...trials].slice(0, 5);
+}
+
 /** The page fetcher handed to the extraction code. */
 export async function fetchPage(url, signal) {
-  const response = await send(pageUrl(url), { signal });
+  const pass = isOwner ? null : await passFor(url);
+  const response = await send(pageUrl(url), { signal, headers: pass ? { 'x-pass': pass } : undefined });
   return {
     html: decode(await response.arrayBuffer(), response.headers.get('content-type')),
     finalUrl: response.headers.get('x-final-url') || url,
@@ -116,12 +134,28 @@ function decode(bytes, contentType) {
   return decoder.decode(bytes);
 }
 
-/** {series, kept}: kept is 'browser' for a visitor, else 'saved', 'failing', or 'none' when only devices hold a copy. */
-export const listLibrary = async (signal) => (isOwner
-  ? json('/api/series', { signal })
-  : { series: await visitor.list(), kept: 'browser' });
+/**
+ * {series, kept}: kept is 'saved', 'failing', or 'none' when only devices hold a copy. For a
+ * visitor it is 'browser', and `hasPicks` is false when the owner's series could not be had.
+ */
+export async function listLibrary(signal) {
+  if (isOwner) return json('/api/series', { signal });
+  const picks = await json('/api/picks', { signal }).then(({ series }) => series, () => null);
+  signal?.throwIfAborted();
+  return { series: await visitor.list(picks), kept: 'browser', hasPicks: picks !== null };
+}
 export const listSeries = async (signal) => (await listLibrary(signal)).series;
-export const getSeries = (id, signal) => (isOwner ? json(seriesUrl(id), { signal }) : visitor.get(id));
+export async function getSeries(id, signal) {
+  if (isOwner) return json(seriesUrl(id), { signal });
+  const known = await visitor.get(id);
+  if (known && !known.pick) return known;
+  try {
+    return await visitor.savePick(await json(`/api/picks/${encodeURIComponent(id)}`, { signal }));
+  } catch (error) {
+    if (known && error.status !== 404 && !signal?.aborted) return known;
+    throw error;
+  }
+}
 
 export async function saveSeries(series, signal) {
   // Asks the browser not to clear this device's copy when it runs short of space.
@@ -147,10 +181,9 @@ export async function removeSeries(id) {
   return undefined;
 }
 
-/** The whole library as the text of the file to download. */
-export const exportLibrary = async () => (isOwner ? (await send('/api/export')).text() : visitor.exportAll());
+/** For the owner only. The whole library as the text of the file to download. */
+export const exportLibrary = async () => (await send('/api/export')).text();
 export async function importLibrary(text) {
-  if (!isOwner) return visitor.importAll(text);
   const result = await json('/api/import', { method: 'POST', body: text });
   backup.refresh();
   return result;

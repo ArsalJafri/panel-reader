@@ -1,18 +1,21 @@
 import http from 'node:http';
 import { join } from 'node:path';
+import { connectionOf } from './address.js';
 import { projectRoot } from './config.js';
 import { HttpError, badRequest, notFound } from './errors.js';
 import { createAllowance } from './limit.js';
+import { parseLink } from './outbound.js';
+import { createPasses, keepMs, sameSite, tryMs } from './pass.js';
 import { sendPage } from './proxy.js';
 import { createSessions } from './session.js';
 import { sendStatic } from './static.js';
 import { openStore } from './store.js';
 import { createUsage } from './usage.js';
 import { createVault } from './vault.js';
-import * as validate from '../public/js/validate.js';
+import * as validate from './validate.js';
 
 const megabyte = 1024 * 1024;
-const bodyLimits = { session: 4096, import: 20 * megabyte, other: 4 * megabyte };
+const bodyLimits = { session: 4096, link: 8192, import: 20 * megabyte, other: 4 * megabyte };
 
 const commonHeaders = {
   'x-content-type-options': 'nosniff',
@@ -54,8 +57,18 @@ async function readJson(req, limit) {
   }
 }
 
-/** Who is asking, as the proxy in front of this server says. */
-const visitorOf = (req) => req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+/**
+ * Who is asking, as the proxy in front of this server says. Cloudflare, which stands before the
+ * host, sets the first of these itself. A visitor can write into the second.
+ */
+const visitorOf = (req) => connectionOf(req.headers['cf-connecting-ip']
+  ?? req.headers['x-forwarded-for']?.split(',')[0].trim() ?? req.socket.remoteAddress);
+
+/** What visitors see of a series the owner is reading: the chapter, but not when or which page. */
+function asPick({ id, sourceUrl, title, coverUrl, mode, direction, offset, chapterCount, chapters, last }) {
+  const at = chapters.find(({ url }) => url === last.chapterUrl) ?? null;
+  return { id, sourceUrl, title, coverUrl, mode, direction, offset, chapterCount, chapters, at };
+}
 
 /** Behind a proxy the public name may arrive as X-Forwarded-Host. A foreign page cannot set it. */
 function isForeign(req) {
@@ -86,6 +99,7 @@ export function createApp({
   const vault = createVault(store, place);
   vault.ready().catch(() => {}); // the first request for the library asks again
   const sessions = createSessions(passcode);
+  const passes = createPasses(passcode);
   const outbound = { fetch, lookup, timeoutMs, usage };
 
   const found = (value) => {
@@ -93,11 +107,32 @@ export function createApp({
     return value;
   };
 
+  const isPicked = ({ last }) => last !== null;
+  const isPickedSite = (url) => store.list().some((series) => isPicked(series) && sameSite(series.sourceUrl, url));
+
+  /** For anyone. The owner's library is only ever read here, never changed. */
   const openRoutes = {
     'GET /api/health': ({ res }) => sendJson(res, 200, { ok: true }),
     'POST /api/session': async ({ req, res }) => {
       const body = await readJson(req, bodyLimits.session);
       sendJson(res, 200, { ok: true }, { 'set-cookie': sessions.signIn(req, body?.passcode) });
+    },
+    'GET /api/picks': async ({ res }) => {
+      await vault.ready();
+      const series = store.list().filter(isPicked).map(({ id }) => asPick(store.get(id)));
+      sendJson(res, 200, { series: series.map(({ chapters, ...rest }) => rest) });
+    },
+    'GET /api/picks/:id': async ({ res, id }) => {
+      await vault.ready();
+      const series = found(store.get(id));
+      sendJson(res, 200, asPick(found(isPicked(series) && series)));
+    },
+    'POST /api/links': async ({ req, res }) => {
+      const body = await readJson(req, bodyLimits.link);
+      const url = parseLink(body?.url);
+      if (body.keep === true) allowance.keepLink(visitorOf(req));
+      else allowance.tryLink(visitorOf(req));
+      sendJson(res, 200, { pass: passes.issue(url, body.keep === true ? keepMs : tryMs) });
     },
   };
 
@@ -105,7 +140,14 @@ export function createApp({
     'GET /api/session': ({ res }) => sendJson(res, 200, { ok: true }),
     'DELETE /api/session': ({ req, res }) => sendNothing(res, { 'set-cookie': sessions.signOut(req) }),
     'GET /api/page': async ({ req, res, query, signedIn }) => {
-      if (!signedIn) allowance.enter(visitorOf(req));
+      if (!signedIn) {
+        const url = parseLink(query.get('url'));
+        if (!passes.covers(req.headers['x-pass'], url)) {
+          await vault.ready();
+          if (!isPickedSite(url)) throw new HttpError(403, 'no-pass');
+        }
+        allowance.page(visitorOf(req));
+      }
       allowance.spend(await sendPage(req, res, query, outbound));
     },
     'GET /api/series': ({ res }) => sendJson(res, 200, { series: store.list(), kept: vault.state() }),
@@ -142,12 +184,12 @@ export function createApp({
 
   async function handleApi(req, res, path, query) {
     if (!['GET', 'HEAD'].includes(req.method) && isForeign(req)) throw new HttpError(403, 'foreign-origin');
-    const id = path.match(/^\/api\/series\/([^/]+)/)?.[1];
-    const pattern = path.replace(/^(\/api\/series\/)[^/]+/, '$1:id');
+    const id = path.match(/^\/api\/(?:series|picks)\/([^/]+)/)?.[1];
+    const pattern = path.replace(/^(\/api\/(?:series|picks)\/)[^/]+/, '$1:id');
     const method = req.method === 'HEAD' ? 'GET' : req.method;
     const key = `${method} ${pattern}`;
 
-    if (Object.hasOwn(openRoutes, key)) return openRoutes[key]({ req, res });
+    if (Object.hasOwn(openRoutes, key)) return openRoutes[key]({ req, res, id });
     // Anyone may read. The library here is the owner's; a visitor's stays in their browser.
     const signedIn = sessions.isSignedIn(req);
     if (!signedIn && key !== 'GET /api/page') throw new HttpError(401, 'signed-out');
@@ -175,7 +217,7 @@ export function createApp({
     } catch (error) {
       if (res.headersSent || res.destroyed) {
         res.destroy();
-      } else if (error instanceof HttpError || error instanceof validate.InvalidInput) {
+      } else if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.code }, error.headers);
       } else {
         console.error(error);

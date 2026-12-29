@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isPublicAddress } from '../server/address.js';
+import { connectionOf, isPublicAddress } from '../server/address.js';
 import { detectCharset } from '../server/charset.js';
 import { readConfig } from '../server/config.js';
 import { parseLink } from '../server/outbound.js';
+import { createPasses } from '../server/pass.js';
 import { createAllowance, Limit } from '../server/limit.js';
 import { openStore } from '../server/store.js';
 
@@ -73,14 +74,35 @@ test('wrong guesses are limited and forgiven slowly', () => {
 
 test('the allowance is new every day', () => {
   let time = Date.UTC(2026, 0, 1, 23);
-  const allowance = createAllowance({ bytesPerDay: 100, burst: 5, now: () => time });
-  allowance.enter('a');
-  allowance.spend(99);
-  allowance.enter('a');
-  allowance.spend(1);
-  assert.throws(() => allowance.enter('b'), { status: 429, code: 'busy-today' });
+  const allowance = createAllowance({ bytesPerDay: 100, linksPerDay: 1, now: () => time });
+  allowance.keepLink('a');
+  assert.throws(() => allowance.keepLink('a'), { status: 429, code: 'links-used' });
+  allowance.page('a');
+  allowance.spend(100);
+  assert.throws(() => allowance.page('b'), { status: 429, code: 'busy-today' });
   time += 60 * 60 * 1000;
-  allowance.enter('b');
+  allowance.page('b');
+  allowance.keepLink('a');
+});
+
+test('a pass runs out, and dies with the passcode', () => {
+  let time = 1_000_000;
+  const passes = createPasses('a-long-enough-passcode', { now: () => time });
+  const pass = passes.issue('https://www.comics.test/one', 1000);
+  for (const url of ['https://comics.test/two', 'http://read.comics.test/']) assert.ok(passes.covers(pass, url), url);
+  assert.ok(!passes.covers(pass, 'https://notcomics.test/'));
+  assert.ok(!passes.covers(undefined, 'https://comics.test/'));
+  assert.ok(!createPasses('another-long-passcode', { now: () => time }).covers(pass, 'https://comics.test/'));
+  time += 1000;
+  assert.ok(!passes.covers(pass, 'https://comics.test/two'));
+});
+
+test('one connection is one address, or one /64', () => {
+  assert.equal(connectionOf('1.2.3.4'), '1.2.3.4');
+  assert.equal(connectionOf('::ffff:1.2.3.4'), '1.2.3.4');
+  assert.equal(connectionOf('2001:db8:1:2::9'), connectionOf('2001:db8:1:2:ffff:1:2:3'));
+  assert.notEqual(connectionOf('2001:db8:1:2::9'), connectionOf('2001:db8:1:3::9'));
+  assert.equal(connectionOf('made up'), 'unknown');
 });
 
 test('configuration needs a long passcode and a sane port', () => {

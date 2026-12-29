@@ -17,6 +17,18 @@ function groupsOf(address) {
   return [...head, ...middle, ...(tail ?? [])].map((group) => parseInt(group, 16));
 }
 
+/** What stands for one connection to the internet: an IPv4 address, or the /64 of an IPv6 one. */
+export function connectionOf(address) {
+  if (isIPv4(address)) return address;
+  if (isIP(address) !== 6) return 'unknown';
+  const groups = groupsOf(address);
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    const [high, low] = groups.slice(6);
+    return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+  }
+  return groups.slice(0, 4).map((group) => group.toString(16)).join(':');
+}
+
 function isPublicV6(address) {
   const groups = groupsOf(address);
   const startsWith = (...prefix) => prefix.every((group, i) => groups[i] === group);

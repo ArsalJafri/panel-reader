@@ -2,7 +2,7 @@ import * as api from '../api.js';
 import * as extract from '../extract/index.js';
 import { checkIcon, chevronIcon, choice, h, mark, meter, outIcon, outLink, trouble, waiting } from './dom.js';
 import { divider, titleSize } from './divider.js';
-import { appMessage, count, linkMessage, refreshMessage } from './messages.js';
+import { appMessage, count, daysLeft, linkMessage, refreshMessage } from './messages.js';
 import { chapterName, chapterRows, continueTarget, filterRows, isMidway, pageFraction, seriesFraction } from './progress.js';
 import { refreshSeries } from './open.js';
 import { hostOf, readerPath } from './routes.js';
@@ -52,6 +52,7 @@ export async function mountSeries(root, { route, signal, navigate, saver, setTit
       children: [
         h('p', { class: 'front-chapter' }, text),
         begun && h('p', null, `Page ${entry.page + 1} of ${entry.pageCount}`),
+        series.until && h('p', null, daysLeft(series.until, Date.parse(api.time()))),
         meter(seriesFraction(series, target)),
         h('div', { class: 'actions' },
           action && h('a', { class: 'button', href: readerPath(series.id, target.chapter.url, target.page) }, action),
@@ -119,7 +120,7 @@ export async function mountSeries(root, { route, signal, navigate, saver, setTit
 
     return h('details', { class: 'settings', open: matchMedia('(min-width: 720px)').matches },
       h('summary', null, 'Series settings', chevronIcon()),
-      h('div', { class: 'settings-body' }, layout, status, rename(), remove()));
+      h('div', { class: 'settings-body' }, layout, status, !series.pick && rename(), !series.pick && remove()));
   }
 
   function rename() {

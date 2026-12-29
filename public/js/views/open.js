@@ -43,6 +43,7 @@ export async function refreshSeries(series, { api, extract, signal }) {
 
 function fetchWithSteps(api, onStep, signal) {
   return async (url) => {
+    await api.tryLink(url, signal);
     const page = await api.fetchPage(url, signal);
     onStep('chapters');
     return page;
