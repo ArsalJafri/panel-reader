@@ -6,6 +6,14 @@ Anyone can read what the owner is reading, and up to three links of their own fo
 What a visitor reads stays in their browser. The owner signs in at `/owner` and has a library on
 the server.
 
+![The home page: a field for a link, and below it the series being read](docs/images/shelf.jpg)
+
+![Two pages side by side in the reader](docs/images/spread.jpg)
+
+![The home page and a comic page on a phone](docs/images/phone.jpg)
+
+Comic in the reader: [Pepper&Carrot](https://www.peppercarrot.com) by David Revoy, CC BY 4.0.
+
 A small Node server (`server/`) serves the static app in `public/`, fetches pages and keeps
 the owner's library in one SQLite file. Images always come straight from their site. Page extraction runs in the browser (`public/js/extract/`).
 See `docs/CONTRACT.md` for how the parts fit together.
