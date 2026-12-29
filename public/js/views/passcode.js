@@ -2,8 +2,11 @@ import { h, svg, wakingText } from './dom.js';
 import { signIn } from '../api.js';
 import { passcodeMessage } from './messages.js';
 
-/** A comic page whose middle panel asks for the passcode. `error` explains a failed /#key= link. */
-export function mountPasscode(root, { onOpen, error }) {
+/**
+ * A comic page whose middle panel asks the owner for the passcode. `error` explains a failed
+ * /#key= link, `canLeave` offers a visitor the way out.
+ */
+export function mountPasscode(root, { onOpen, error, canLeave }) {
   const message = h('p', { class: 'gate-message', role: 'alert', id: 'passcode-message' });
   const input = h('input', {
     id: 'passcode', class: 'field', type: 'password', name: 'passcode',
@@ -44,7 +47,8 @@ export function mountPasscode(root, { onOpen, error }) {
         h('h1', null, 'Panel Reader'),
         h('label', { for: 'passcode' }, 'Passcode'),
         h('div', { class: 'field-row' }, input, button),
-        message),
+        message,
+        canLeave && h('a', { class: 'quiet', href: '/' }, 'Read without signing in')),
       tier(84, [['open', '0,0 88,0 104,84 0,84'], ['tone', '96,0 218,0 206,84 112,84'], ['open', '226,0 320,0 320,84 214,84']]))));
   if (error) say(passcodeMessage(error));
   input.focus({ preventScroll: true });

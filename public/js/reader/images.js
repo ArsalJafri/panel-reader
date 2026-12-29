@@ -2,7 +2,7 @@
    anyone shows it. Asking for a new set of pages drops everything outside it, which also
    aborts downloads that are no longer wanted. */
 
-export function createImageStore({ pages, chapterUrl, imageUrl }) {
+export function createImageStore({ pages, chapterUrl }) {
   const entries = new Map();
   const sizes = pages.map(({ width, height }) => ({ width, height }));
   // Sizes measured from loaded images, as opposed to declared by the site.
@@ -21,36 +21,33 @@ export function createImageStore({ pages, chapterUrl, imageUrl }) {
     entries.set(index, entry);
     const isMine = () => entries.get(index) === entry;
 
-    const attempt = (url, onFail) => {
-      const img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      img.fetchPriority = urgent ? 'high' : 'low';
-      img.alt = `Page ${index + 1}`;
-      img.draggable = false;
-      // decode() below has already done the work, so painting may be synchronous.
-      img.decoding = 'sync';
-      entry.abort = () => {
-        img.onload = null;
-        img.onerror = null;
-        img.removeAttribute('src');
-        img.remove();
-      };
-      img.onerror = () => { if (isMine()) onFail(); };
-      img.onload = async () => {
-        await img.decode().catch(() => {}); // very tall images may refuse, yet still paint
-        if (!isMine()) return;
-        entry.status = 'ready';
-        entry.img = img;
-        listener(index, learnSize(index, img));
-        store.onLoad();
-      };
-      img.src = url;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.fetchPriority = urgent ? 'high' : 'low';
+    img.alt = `Page ${index + 1}`;
+    img.draggable = false;
+    // decode() below has already done the work, so painting may be synchronous.
+    img.decoding = 'sync';
+    entry.abort = () => {
+      img.onload = null;
+      img.onerror = null;
+      img.removeAttribute('src');
+      img.remove();
     };
-
-    attempt(src, () => attempt(imageUrl(src, chapterUrl), () => {
+    img.onerror = () => {
+      if (!isMine()) return;
       entry.status = 'failed';
       listener(index, false);
-    }));
+    };
+    img.onload = async () => {
+      await img.decode().catch(() => {}); // very tall images may refuse, yet still paint
+      if (!isMine()) return;
+      entry.status = 'ready';
+      entry.img = img;
+      listener(index, learnSize(index, img));
+      store.onLoad();
+    };
+    img.src = src;
   }
 
   /** The real size wins over whatever the site declared. True when the shape changed. */
@@ -65,6 +62,7 @@ export function createImageStore({ pages, chapterUrl, imageUrl }) {
   }
 
   const store = {
+    chapterUrl,
     sizes,
     natural,
     onLoad() {},

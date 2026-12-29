@@ -1,4 +1,4 @@
-import { h } from './dom.js';
+import { h, isWebUrl } from './dom.js';
 
 /** The place of one page: its image, a quiet stand-in while it loads, or a failure panel. */
 export function createSlot(index, store) {
@@ -19,7 +19,12 @@ export function createSlot(index, store) {
 
   const failure = () => h('div', { class: 'reader-broken' }, h('div', {},
     h('p', { text: `Page ${index + 1} didn’t load` }),
-    h('button', { type: 'button', class: 'reader-button', text: 'Try again', onclick: () => store.retry(index) })));
+    h('div', { class: 'reader-actions' },
+      h('button', { type: 'button', class: 'reader-button', text: 'Try again', onclick: () => store.retry(index) }),
+      // Some sites show their images on their own pages only.
+      isWebUrl(store.chapterUrl) && h('a', {
+        class: 'reader-button', href: store.chapterUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Open the original page',
+      }))));
 
   render();
   return {

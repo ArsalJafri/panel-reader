@@ -22,6 +22,9 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
   const shelf = h('section', { class: 'shelf', 'aria-label': 'Library' });
   const note = h('p', { class: 'footer-note', role: 'status' }, notice ?? '');
   const exportLink = h('button', { class: 'quiet', type: 'button', onclick: takeOut }, 'Export library');
+  const signOutButton = h('button', {
+    class: 'quiet', type: 'button', hidden: true, 'aria-describedby': 'sign-out-help', onclick: signOut,
+  }, 'Sign out');
   const keptNote = h('p', { class: 'footer-small', id: 'sign-out-help' });
   root.append(
     h('div', { class: 'sunburst', 'aria-hidden': 'true' }),
@@ -35,6 +38,7 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
       await Promise.all([saver.settled(), discard.finish()]);
       const { series, kept } = await api.listLibrary(signal);
       keptNote.textContent = KEPT[kept];
+      signOutButton.hidden = kept === 'browser';
       keptNote.classList.toggle('is-trouble', kept === 'failing');
       draw(series, { entering: true });
     } catch (error) {
@@ -85,7 +89,7 @@ export function mountLibrary(root, { signal, navigate, saver, notice, onSignOut 
         exportLink,
         h('button', { class: 'quiet', type: 'button', onclick: () => file.click() }, 'Import library'),
         file,
-        h('button', { class: 'quiet', type: 'button', 'aria-describedby': 'sign-out-help', onclick: signOut }, 'Sign out')),
+        signOutButton),
       keptNote);
   }
 

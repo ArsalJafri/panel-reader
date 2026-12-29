@@ -36,7 +36,6 @@ export function mountRead(root, { route, signal, navigate, replaceUrl, leave, sa
       chapterUrl: start.chapterUrl,
       startPage: start.page,
       loadChapter: (url) => extract.loadChapter(url, { fetchPage: (address) => api.fetchPage(address, signal) }),
-      imageUrl: api.imageUrl,
       onChapter: (chapterUrl) => show(series, chapterUrl, 0),
       onProgress: ({ chapterUrl, page, pageCount }) => {
         show(series, chapterUrl, page);

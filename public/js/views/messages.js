@@ -17,6 +17,12 @@ const LINK = {
     'Panel Reader cannot sign in to other sites. Try a page that opens without one.'],
   challenge: ['The site wants proof that you are human before it shows the page.',
     'Panel Reader does not get around that check. Try later, or another site.'],
+  webtoon: ['We cannot open WEBTOON links yet.',
+    'WEBTOON shows its images on its own pages only. Read it there, or paste a link from another site.'],
+  'slow-down': ['That was a lot of links at once.',
+    'Wait a few seconds, then try again.'],
+  'busy-today': ['We cannot open new links right now.',
+    'This free reader has fetched all it may for today. Try again tomorrow.'],
 };
 
 const APP = {
@@ -26,6 +32,8 @@ const APP = {
     'The copy on this device is safe. Try again in a moment.'],
   'library-unreachable': ['Your saved library cannot be reached right now.',
     'Nothing is lost. Try again in a moment.'],
+  'library-closed': ['This browser did not let Panel Reader open your library.',
+    'Allow this site to store data, then try again.'],
   'server-error': ['Panel Reader ran into a problem.', 'Try again in a moment.'],
 };
 
@@ -53,8 +61,9 @@ export const STEPS = {
 
 export const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 
-/** Under Sign out: where the library is, and what signing out does to it. */
+/** At the bottom of the library: where it is kept, and what signing out does to it. */
 export const KEPT = {
+  browser: 'Your library is kept in this browser only. Clearing its data or closing a private window deletes it, so export it if you want to keep it.',
   saved: 'Your library is saved in your private GitHub repository. It comes back after a restart, in a private window and on a new device. Signing out only deletes the copy on this device.',
   failing: 'Your latest changes could not be saved to your private GitHub repository. Panel Reader keeps trying. Until this message is gone, export the library before you sign out or close a private window.',
   none: 'Only this device keeps a copy of your library, to put it back when the server forgets it. Signing out or closing a private window deletes that copy. If you read on no other device, export the library first or it will be lost.',

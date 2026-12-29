@@ -2,6 +2,7 @@
 
 export function parseRoute({ pathname, search = '' }) {
   if (pathname === '/') return { name: 'library' };
+  if (pathname === '/owner') return { name: 'owner' };
   const match = /^\/s\/([^/]+)(\/read)?\/?$/.exec(pathname);
   if (!match) return { name: 'lost' };
   const id = decode(match[1]);

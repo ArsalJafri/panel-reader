@@ -1,10 +1,9 @@
 import { h, svg } from './dom.js';
-import { imageUrl } from '../api.js';
 import { isWebUrl } from './routes.js';
 import { fitTitle, hash, panelPage } from './covertype.js';
 
 /**
- * The picture straight from its site, else through the server, else a drawn cover. A picture
+ * The picture straight from its site, else a drawn cover. A picture
  * wider than tall is a banner: it becomes the top of a drawn cover instead of being cropped.
  */
 export function cover(series, { eager = false } = {}) {
@@ -19,17 +18,10 @@ export function cover(series, { eager = false } = {}) {
     loading: eager ? 'eager' : 'lazy',
     decoding: 'async',
   });
-  let viaServer = false;
-  const next = () => {
-    if (viaServer) box.replaceChildren(drawnCover(series.title));
-    else {
-      viaServer = true;
-      image.src = imageUrl(series.coverUrl, series.sourceUrl);
-    }
-  };
-  image.addEventListener('error', next);
+  const draw = () => box.replaceChildren(drawnCover(series.title));
+  image.addEventListener('error', draw);
   image.addEventListener('load', () => {
-    if (image.naturalWidth < 40) next();
+    if (image.naturalWidth < 40) draw();
     else if (image.naturalWidth > image.naturalHeight * 1.1) {
       box.replaceChildren(drawnCover(series.title, image));
     }

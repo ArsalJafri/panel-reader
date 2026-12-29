@@ -14,7 +14,7 @@ const FIRST_IMAGES = 3;
 
 /** See docs/CONTRACT.md for the options. */
 export function createReader(root, options) {
-  const { series, imageUrl } = options;
+  const { series } = options;
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const chapters = series.chapters ?? [];
@@ -94,7 +94,7 @@ export function createReader(root, options) {
     }
 
     const store = (ahead?.url === url && ahead.store)
-      || createImageStore({ pages: page.pages, chapterUrl: url, imageUrl });
+      || createImageStore({ pages: page.pages, chapterUrl: url });
     store.onLoad = checkLayout;
     ahead = null;
     chapter = {
@@ -158,7 +158,7 @@ export function createReader(root, options) {
     try {
       const page = await cache.get(url);
       if (mine !== visit || ahead !== slot || !page.pages?.length) return;
-      slot.store = createImageStore({ pages: page.pages, chapterUrl: url, imageUrl });
+      slot.store = createImageStore({ pages: page.pages, chapterUrl: url });
       slot.store.want([...page.pages.keys()].slice(0, FIRST_IMAGES), 0);
     } catch {
       // Not worth interrupting the reader; opening the chapter tries again and reports.

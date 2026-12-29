@@ -45,7 +45,11 @@ function open(mount, context, { scrollTo = 0, name }) {
   return root;
 }
 
-const views = { library: mountLibrary, series: mountSeries, reader: mountRead, lost: mountLost };
+/** Where the owner signs in. Visitors never need it, so nothing links here. */
+const mountOwner = (root, { navigate: go }) =>
+  mountPasscode(root, { onOpen: () => go('/', { replace: true }), canLeave: true });
+
+const views = { library: mountLibrary, owner: mountOwner, series: mountSeries, reader: mountRead, lost: mountLost };
 
 function render({ scrollTo, notice, focus } = {}) {
   locked = false;
@@ -104,7 +108,7 @@ function mountLost(root) {
       h('a', { class: 'button', href: '/' }, 'Go to the library'))));
 }
 
-/* Passcode */
+/* The owner's passcode */
 
 function lock(error) {
   if (locked && !error) return;
@@ -112,7 +116,7 @@ function lock(error) {
   locked = true;
   setTitle(null);
   // The address stays as it is, so signing in renders the same place again.
-  open(mountPasscode, { error, onOpen: reopen }, { name: 'passcode' });
+  open(mountPasscode, { error, onOpen: reopen, canLeave: !api.isSignedIn() }, { name: 'passcode' });
 }
 
 function reopen() {
@@ -122,7 +126,7 @@ function reopen() {
 
 async function onSignOut() {
   await api.signOut();
-  lock();
+  navigate('/', { replace: true, notice: 'Signed out.' });
 }
 
 async function useKey(passcode) {
@@ -167,6 +171,7 @@ document.addEventListener('click', (event) => {
   else if (path !== here()) navigate(path);
 });
 
+await api.start();
 const key = keyInHash(location.hash);
 if (key) useKey(key);
 else render();

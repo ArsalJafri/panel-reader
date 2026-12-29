@@ -9,11 +9,14 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   api.onSignedOut(() => {});
 });
+/** Until then everyone is a visitor, whose library never leaves the browser. */
+async function signIn() {
+  answer(200, '{"ok":true}');
+  await api.signIn('x');
+}
 const answer = (status, body, headers) => { globalThis.fetch = async () => new Response(body, { status, headers }); };
 
 test('addresses are encoded', () => {
-  assert.equal(api.imageUrl('https://a.example/1.jpg?x=1&y=2', 'https://a.example/ch 1'),
-    '/api/image?url=https%3A%2F%2Fa.example%2F1.jpg%3Fx%3D1%26y%3D2&from=https%3A%2F%2Fa.example%2Fch+1');
   assert.equal(api.pageUrl('https://a.example/?q=é'), '/api/page?url=https%3A%2F%2Fa.example%2F%3Fq%3D%C3%A9');
 });
 
@@ -31,6 +34,7 @@ test('a page without a charset, or with an unknown one, is read as UTF-8', async
 });
 
 test('the error code of the server becomes the reason', async () => {
+  await signIn();
   answer(403, '{"error":"blocked"}');
   await assert.rejects(api.fetchPage('https://a.example/'), { reason: 'blocked', status: 403 });
   answer(500, '<html>oops</html>');
@@ -40,6 +44,7 @@ test('the error code of the server becomes the reason', async () => {
 });
 
 test('401 asks for the passcode, except from signing in and from saving progress', async () => {
+  await signIn();
   let asked = 0;
   api.onSignedOut(() => { asked += 1; });
   answer(401, '{"error":"wrong-passcode"}');
@@ -51,6 +56,7 @@ test('401 asks for the passcode, except from signing in and from saving progress
 });
 
 test('progress is sent with keepalive', async () => {
+  await signIn();
   let sent;
   globalThis.fetch = async (url, options) => {
     sent = { url, ...options };
