@@ -128,7 +128,8 @@ Pure layout logic lives in `public/js/reader/layout.js`, with no DOM, so tests c
 
 `api.js` answers the owner from the server, and a visitor from `visitor.js`: at most three series
 of their own in IndexedDB, each with its pass, and their place in the picks. A pass reads
-`<until>|<host>|<signature>` (`server/pass.js`); a series is gone once its pass has run out. Whoever has a copy of the server's library on
+`<until>|<host>|<signature>` (`server/pass.js`); a series is gone once its pass has run out.
+Chapters it got from another site bring a pass for that site, which counts as a new link. Whoever has a copy of the server's library on
 the device is the owner: signing in makes it, signing out deletes it. The two never mix.
 
 Routes, using the History API: `/` library, `/owner` the passcode, linked from nowhere, `/s/:id` series, `/s/:id/read?c=<chapterUrl>&p=<n>`
