@@ -1,4 +1,5 @@
 import { clean, meta, noiseTest, textOf } from './dom.js';
+import { slugify } from './titles.js';
 import { segments } from './url.js';
 import { parseUrl } from './number.js';
 
@@ -40,12 +41,20 @@ export function whyUnreadable(doc, url) {
   return wantsScript || appShell || emptyReader || knownChapter ? 'needs-javascript' : 'no-images';
 }
 
-/** A cover worth showing: not the site's logo. */
-export function findCover(doc, resolveHref) {
+/**
+ * A cover worth showing: not the site's logo. A picture that the page itself shows as the cover
+ * of this series comes first. og:image is made for sharing, and may not load anywhere else.
+ */
+export function findCover(doc, resolveHref, seriesTitle) {
   const usable = (href) => {
     const src = resolveHref(href);
     return src && !/(logo|favicon|icon|avatar|default|placeholder)[^/]*$|\.svg$/i.test(src) ? src : null;
   };
+  const named = [...doc.querySelectorAll('img[alt]')]
+    .filter((img) => seriesTitle && slugify(img.getAttribute('alt')) === slugify(seriesTitle))
+    .map((img) => usable(img.getAttribute('data-src') ?? img.getAttribute('src')))
+    .find((src) => src && /[/_-]covers?[/_.-]/i.test(new URL(src).pathname));
+  if (named) return named;
   const shared = usable(meta(doc, 'og:image'));
   if (shared) return shared;
   const img = doc.querySelector('.summary_image img, .thumb img, img[class*="cover"], [class*="cover"] img');

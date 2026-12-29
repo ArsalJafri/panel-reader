@@ -7,7 +7,7 @@ import { guessReading } from './reading.js';
 import { findCover, isChallenge, whyUnreadable } from './reason.js';
 import { scriptPages } from './scripts.js';
 import { chapterName, readTitles, titleOfChapterPage, titleOfSeriesPage } from './titles.js';
-import { LinkError, baseOf, canonicalUrl, isHome, normalizeUrl, resolve, sameSite, urlKey, withoutHash } from './url.js';
+import { LinkError, baseOf, canonicalUrl, isHome, isWebtoon, normalizeUrl, resolve, sameSite, urlKey, withoutHash } from './url.js';
 
 export { LinkError, guessReading, normalizeUrl };
 
@@ -54,7 +54,7 @@ function read(html, pageUrl, parse) {
 
   const pages = choosePages(doc, url, base, parse);
   const chapters = findChapters(doc, url, base);
-  page.coverUrl = findCover(doc, (href) => resolve(href, base));
+  const coverOf = (seriesTitle) => findCover(doc, (href) => resolve(href, base), seriesTitle);
 
   const fromUrl = parseUrl(url);
   const listsItself = chapters.some((chapter) => urlKey(chapter.url) === urlKey(url));
@@ -62,7 +62,10 @@ function read(html, pageUrl, parse) {
     const seriesTitle = titleOfSeriesPage(titles, url);
     const own = canonicalUrl(doc, url);
     return {
-      page: { ...page, url: own, kind: 'series', seriesTitle, seriesUrl: own, label: seriesTitle, chapters },
+      page: {
+        ...page, url: own, kind: 'series', seriesTitle, seriesUrl: own, label: seriesTitle, chapters,
+        coverUrl: coverOf(seriesTitle),
+      },
       documentTitle,
     };
   }
@@ -71,6 +74,7 @@ function read(html, pageUrl, parse) {
   const link = findSeriesLink(doc, url, base, seriesTitle);
   if (link?.text) seriesTitle = titleOfChapterPage(titles, url, link.text);
   page.seriesTitle = seriesTitle;
+  page.coverUrl = coverOf(seriesTitle);
   page.seriesUrl = link?.url ?? null;
 
   // A menu of chapters may start with a link to the series itself.
@@ -102,6 +106,7 @@ export function extractPage(html, url, { parse = browserParse } = {}) {
 const REASONS = new Set(['bad-link', 'not-found', 'blocked', 'unreachable']);
 
 async function fetchAndRead(url, { fetchPage, parse = browserParse }) {
+  if (isWebtoon(url)) throw new LinkError('webtoon', url);
   let response;
   try {
     response = await fetchPage(url);

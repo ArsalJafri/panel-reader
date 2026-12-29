@@ -21,7 +21,8 @@ export function* ancestors(el) {
 
 const NOISE_TAGS = new Set(['NAV', 'HEADER', 'FOOTER', 'ASIDE']);
 const NOISE_NAME = /^(masthead|header|footer)$|(^|[-_])(nav|navigation|navbar|menu|langmenu|sidebar|related|recommend(ed|ations?)?|popular|trending|comments?|respond|share|social|breadcrumbs?|ads?|advert\w*|sponsor\w*|promo)([-_]|$)/;
-const LAYOUT_NAME = /^(has|no|with)[-_]/;
+// Such as has-sidebar or sidebar-hidden: they describe the page around the block.
+const LAYOUT_NAME = /^(has|no|with)[-_]|[-_](hidden|none|off)$/;
 
 function isNoise(el) {
   if (NOISE_TAGS.has(el.tagName)) return true;

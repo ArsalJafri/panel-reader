@@ -136,3 +136,11 @@ test('a script list completes a page that shows only its first images', () => {
   assert.deepEqual(chapter.pages.map((p) => p.src), pagesUpTo(7));
   assert.equal(chapter.pages[0].width, 800);
 });
+
+test('a column that says its sidebar is hidden is not a sidebar', () => {
+  const images = [1, 2, 3, 4].map((n) => `<div class="page-break"><img src=" https://cdn.example.net/uploads/7/${n}f3bb874d4a3_1.webp" class="wp-manga-chapter-img"></div>`).join('');
+  const column = (name) => extract(page(`<div class="main-col ${name}"><div class="reading-content">${images}</div></div>`),
+    'https://toons.example.com/manga/iron-tide/chapter-1/').pages.length;
+  assert.equal(column('sidebar-hidden'), 4);
+  assert.equal(column('sidebar'), 0);
+});

@@ -47,6 +47,9 @@ export function withoutHash(url) {
 
 const bareHost = (url) => url.hostname.toLowerCase().replace(/^www\./, '');
 
+/** WEBTOON's images load on its own pages only, so there is nothing to show here. */
+export const isWebtoon = (href) => /(^|\.)webtoons\.com$/.test(bareHost(new URL(href)));
+
 /** Two URLs with the same key are the same page. */
 export function urlKey(href) {
   const url = new URL(href);
