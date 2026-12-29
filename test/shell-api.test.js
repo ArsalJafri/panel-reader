@@ -1,6 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as api from '../public/js/api.js';
+import { LinkError } from '../public/js/extract/index.js';
 import { openPasted, refreshSeries } from '../public/js/views/open.js';
 
 const realFetch = globalThis.fetch;
@@ -78,8 +79,10 @@ const fresh = { sourceUrl: 'https://a.example/one', title: 'One', coverUrl: null
 function tools({ known = [], chapter = null } = {}) {
   const calls = [];
   const steps = [];
+  const saved = [];
   return {
     calls,
+    saved,
     steps,
     onStep: (step) => steps.push(step),
     extract: {
@@ -96,6 +99,7 @@ function tools({ known = [], chapter = null } = {}) {
       fetchPage: async (url) => { calls.push(`page ${url}`); return { html: '', finalUrl: url }; },
       saveSeries: async (series) => {
         calls.push('save');
+        saved.push(series);
         return { id: '9', progress: [], ...known.find((entry) => entry.sourceUrl === series.sourceUrl), ...series };
       },
     },
@@ -104,32 +108,65 @@ function tools({ known = [], chapter = null } = {}) {
 const last = { chapterUrl: chapters[1].url, page: 4, pageCount: 20, finished: false };
 const filed = { id: '3', ...fresh, last, progress: [last] };
 
+const added = (n) => `That link already exists! ${n} new chapter${n === 1 ? '' : 's'} added.`;
+const nothingNew = 'That link already exists! It has no new chapters.';
+const notNow = 'That link already exists! It could not be updated right now.';
+const withChapters = (...numbers) => numbers.map((n) => ({ url: `https://a.example/one/${n}`, label: `Chapter ${n}`, number: n }));
+
 test('a new series link is saved and leads to its page', async () => {
   const kit = tools();
-  assert.equal(await openPasted(fresh.sourceUrl, kit), '/s/9');
+  assert.deepEqual(await openPasted(fresh.sourceUrl, kit), { path: '/s/9', notice: null });
   assert.deepEqual(kit.steps, ['fetching', 'chapters', 'saving']);
 });
 
 test('a new chapter link leads to the reader at that chapter', async () => {
-  const path = await openPasted(chapters[2].url, tools({ chapter: { ...chapters[2], pages: [] } }));
+  const { path } = await openPasted(chapters[2].url, tools({ chapter: { ...chapters[2], pages: [] } }));
   assert.equal(path, '/s/9/read?c=https%3A%2F%2Fa.example%2Fone%2F3&p=1');
 });
 
-test('a series already filed opens without fetching anything', async () => {
-  const kit = tools({ known: [filed] });
-  assert.equal(await openPasted('http://www.a.example/one/', kit), '/s/3');
-  assert.deepEqual(kit.calls, []);
+test('a link that exists says so and brings its new chapters', async () => {
+  const same = tools({ known: [filed] });
+  assert.deepEqual(await openPasted('http://www.a.example/one/', same), { path: '/s/3', notice: nothingNew });
+  const older = { ...filed, chapters: withChapters(1) };
+  const kit = tools({ known: [older] });
+  assert.deepEqual(await openPasted(fresh.sourceUrl, kit), { path: '/s/3', notice: added(2) });
+  assert.equal(kit.saved.at(-1).chapters.length, 3);
 });
 
 test('the chapter being read resumes at its page', async () => {
-  const kit = tools({ known: [filed] });
-  assert.match(await openPasted(chapters[1].url, kit), /^\/s\/3\/read\?c=.*&p=5$/);
-  assert.deepEqual(kit.calls, []);
+  const kit = tools({ known: [filed], chapter: { ...chapters[1], pages: [] } });
+  const { path, notice } = await openPasted(chapters[1].url, kit);
+  assert.match(path, /^\/s\/3\/read\?c=.*&p=5$/);
+  assert.equal(notice, nothingNew);
 });
 
 test('another chapter of a filed series updates that series', async () => {
   const kit = tools({ known: [filed], chapter: { ...chapters[0], pages: [] } });
-  assert.match(await openPasted(chapters[0].url, kit), /^\/s\/3\/read\?c=.*1&p=1$/);
+  assert.match((await openPasted(chapters[0].url, kit)).path, /^\/s\/3\/read\?c=.*1&p=1$/);
+});
+
+test('the same title from another site adds only what is missing', async () => {
+  const known = { ...filed, title: 'ONE!', sourceUrl: 'https://b.example/uno', coverUrl: 'https://b.example/c.jpg',
+    chapters: [1, 3].map((n) => ({ url: `https://b.example/uno/${n}`, label: `Ch ${n}`, number: n })), last: null, progress: [] };
+  const kit = tools({ known: [known] });
+  kit.extract.openLink = async () => ({ series: { ...fresh, chapters: withChapters(1, 2, 3, 4) }, chapter: null });
+  assert.deepEqual(await openPasted(fresh.sourceUrl, kit), { path: '/s/3', notice: added(2) });
+  const [saved] = kit.saved;
+  assert.deepEqual([saved.sourceUrl, saved.coverUrl], [known.sourceUrl, known.coverUrl]);
+  assert.deepEqual(saved.chapters.map(({ url }) => url),
+    ['https://b.example/uno/1', 'https://a.example/one/2', 'https://b.example/uno/3', 'https://a.example/one/4']);
+  kit.extract.openLink = async () => ({ series: fresh, chapter: { ...chapters[2], pages: [] } });
+  assert.match((await openPasted(chapters[2].url, kit)).path, /b\.example%2Funo%2F3/, 'the chapter as the series has it');
+});
+
+test('an existing series opens even when the site does not answer, a new one does not', async () => {
+  const kit = tools({ known: [filed] });
+  kit.extract.openLink = async () => { throw new LinkError('unreachable', ''); };
+  assert.deepEqual(await openPasted(fresh.sourceUrl, kit), { path: '/s/3', notice: notNow });
+  assert.match((await openPasted(chapters[1].url, kit)).path, /&p=5$/);
+  await assert.rejects(openPasted('https://a.example/two', kit), { reason: 'unreachable' });
+  kit.extract.openLink = async () => { throw new api.ApiError('signed-out', 401); };
+  await assert.rejects(openPasted(fresh.sourceUrl, kit), { code: 'signed-out' });
 });
 
 test('a refresh that finds no chapters saves nothing', async () => {

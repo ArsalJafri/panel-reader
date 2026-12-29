@@ -202,7 +202,7 @@ function buildOpener({ signal, navigate }) {
     busy(true);
     try {
       await discard.finish(); // it may be this very series
-      const path = await openPasted(text, {
+      const { path, notice } = await openPasted(text, {
         api,
         extract,
         signal: stop,
@@ -210,7 +210,7 @@ function buildOpener({ signal, navigate }) {
       });
       stop.throwIfAborted();
       draft = '';
-      navigate(path);
+      navigate(path, { tell: notice });
     } catch (error) {
       if (signal.aborted) return;
       busy(false);

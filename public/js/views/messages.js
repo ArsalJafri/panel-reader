@@ -77,6 +77,12 @@ export const KEPT = {
   none: 'Only this device keeps a copy of your library, to put it back when the server forgets it. Signing out or closing a private window deletes that copy. If you read on no other device, export the library first or it will be lost.',
 };
 
+/** After pasting what is there already. `added` is null when no chapters could be added now. */
+export function existsMessage(added) {
+  if (added === null) return 'That link already exists! It could not be updated right now.';
+  return `That link already exists! ${added > 0 ? `${count(added, 'new chapter')} added.` : 'It has no new chapters.'}`;
+}
+
 /** The outcome of looking for new chapters. */
 export function refreshMessage(before, after) {
   const found = after - before;

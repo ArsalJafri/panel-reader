@@ -19,7 +19,7 @@ export const untilOf = (pass) => Number(pass.split('|')[0]);
 export const covers = (pass, url, now) =>
   untilOf(pass) > now && sameSite(`https://${pass.split('|')[1]}`, url);
 
-const summary = ({ chapters, progress, pass, ...rest }) => ({
+const summary = ({ chapters, progress, pass, morePasses, ...rest }) => ({
   ...rest, chapterCount: chapters.length, last: progress[0] ?? null, ...(pass ? { until: untilOf(pass) } : {}),
 });
 const whole = (series) => ({ ...summary(series), chapters: series.chapters, progress: series.progress });
@@ -89,7 +89,7 @@ export function createVisitorLibrary({ store, time, askPass }) {
       return found ? whole(found) : null;
     },
 
-    passes: async () => (await read()).flatMap(({ pass }) => pass ?? []),
+    passes: async () => (await read()).flatMap(({ pass, morePasses = [] }) => [...(pass ? [pass] : []), ...morePasses]),
 
     /** Files a series of the owner's here, so that the visitor has a place of their own in it. */
     async savePick(pick) {
@@ -110,29 +110,36 @@ export function createVisitorLibrary({ store, time, askPass }) {
     async save(input) {
       const isSame = ({ sourceUrl }) => sourceUrl === input.sourceUrl;
       const hasRoom = (list) => own(list).length < SLOTS;
-      const before = await read();
+      const list = await read();
+      const existing = list.find(isSame);
       let pass = null;
-      if (!before.some(isSame)) {
-        if (!hasRoom(before)) throw new ApiError('slots-full');
+      if (!existing) {
+        if (!hasRoom(list)) throw new ApiError('slots-full');
         pass = await askPass(input.sourceUrl);
+      } else {
+        // Chapters found on another site need a pass for that site, which is a new link too.
+        const elsewhere = input.chapters.find(({ url }) => !sameSite(url, existing.sourceUrl)
+          && !(existing.morePasses ?? []).some((held) => covers(held, url, now())));
+        if (elsewhere) pass = await askPass(elsewhere.url);
       }
       let saved = null;
-      await update((list) => {
-        const known = list.find(isSame);
+      await update((latest) => {
+        const known = latest.find(isSame);
         if (known) {
           saved = {
             ...known,
+            ...(existing && pass ? { morePasses: [...known.morePasses ?? [], pass] } : {}),
             coverUrl: input.coverUrl ?? known.coverUrl,
             chapters: input.chapters.length ? input.chapters : known.chapters,
           };
-        } else if (pass && hasRoom(list)) {     // another tab may have been quicker
+        } else if (pass && hasRoom(latest)) {     // another tab may have been quicker
           saved = {
             id: newId(), sourceUrl: input.sourceUrl, title: input.title, coverUrl: input.coverUrl ?? null,
             mode: input.mode, direction: input.direction, offset: input.offset ?? 0, pass,
             addedAt: time(), lastReadAt: null, chapters: input.chapters, progress: [],
           };
-        } else return list;
-        return [saved, ...list.filter((series) => series !== known)];
+        } else return latest;
+        return [saved, ...latest.filter((series) => series !== known)];
       });
       if (!saved) throw new ApiError('slots-full');
       return whole(saved);

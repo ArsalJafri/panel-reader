@@ -141,6 +141,8 @@
 }
 .undo::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--paper); transform: skewX(-5deg); }
 .undo p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.toast { z-index: 30; padding: var(--gap-3) var(--gap-5); }
+.toast p { white-space: normal; }
 .undo .button { --fill: var(--ink); color: var(--paper); flex: none; padding: 0 var(--gap-4); }
 
 @media (min-width: 720px) {

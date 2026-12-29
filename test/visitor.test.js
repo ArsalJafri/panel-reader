@@ -23,7 +23,7 @@ function open(browser = { data: null, now: Date.UTC(2026, 5, 1), asked: [] }) {
   const askPass = async (url) => {
     browser.asked.push(url);
     if (browser.refuse) throw new ApiError(browser.refuse, 429);
-    return `${browser.now + 7 * DAY}|a.example|signature`;
+    return `${browser.now + 7 * DAY}|${browser.site ?? 'a.example'}|signature`;
   };
   return { browser, library: createVisitorLibrary({ store, time, askPass }) };
 }
@@ -129,4 +129,21 @@ test('a library that cannot be read is never shown as empty', async () => {
   const library = createVisitorLibrary({ store: { read: broken, update: broken }, time: () => new Date().toISOString() });
   await assert.rejects(library.list([]), { code: 'library-closed' });
   await assert.rejects(library.save(fresh()), { code: 'library-closed' });
+});
+
+test('chapters from another site bring one more pass, once', async () => {
+  const { browser, library } = open();
+  const { id } = await library.save(fresh());
+  const more = [chapter(1), chapter(2), { url: 'https://b.example/3', label: '3', number: 3 }];
+  browser.refuse = 'links-used';
+  await assert.rejects(library.save(fresh('one', { chapters: more })), { code: 'links-used' });
+  assert.equal((await library.get(id)).chapters.length, 2, 'without a pass they could not be read');
+  browser.refuse = null;
+  browser.site = 'b.example';
+  assert.equal((await library.save(fresh('one', { chapters: more }))).chapters.length, 3);
+  await library.save(fresh('one', { chapters: more }));
+  assert.deepEqual(browser.asked.slice(2), ['https://b.example/3']);
+  assert.equal((await library.passes()).length, 2);
+  assert.equal((await library.get(id)).morePasses, undefined);
+  assert.equal((await library.list([])).length, 1);
 });

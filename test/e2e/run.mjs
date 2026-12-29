@@ -305,6 +305,13 @@ const scenarios = {
       await page.goto(`${server.base}/s/${id}`);
       await page.getByText('Continue').first().waitFor();
       assert.equal(await page.getByRole('button', { name: 'Remove from library' }).count(), 0);
+      await paste(page, server.base, 'https://readkagura.com/');
+      await page.getByText('That link already exists! 144 new chapters added.').waitFor();
+      await page.getByRole('heading', { name: '146 chapters' }).waitFor();
+      await page.waitForTimeout(500);
+      await shot(page, 'already-exists');
+      await page.goto(`${server.base}/`);
+      await page.getByText('3 of 3 free').waitFor();
       assert.deepEqual(await (await owner('GET', `/api/series/${id}`)).json(), before);
       assert.deepEqual(problems, []);
     } finally { await context.close(); await server.stop(); }

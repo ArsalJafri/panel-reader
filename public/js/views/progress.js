@@ -1,4 +1,6 @@
 /** Where the reader is, what comes next, and what a refreshed series should keep. No DOM. */
+import { slugify } from '../extract/titles.js';
+import { sameSite } from '../extract/url.js';
 import { sameUrl } from './routes.js';
 
 const progressOf = (series, chapterUrl) =>
@@ -99,14 +101,39 @@ export function chapterName({ number, label }) {
   return label.includes(String(number)) ? `Chapter ${number}` : label;
 }
 
+/** Whether two titles name one series, give or take case and punctuation. */
+export const sameTitle = (a, b) => slugify(a) !== '' && slugify(a) === slugify(b);
+
+/** Adds the numbered chapters whose number the list does not have, each in its place. */
+function withMissing(chapters, others) {
+  return others.reduce((list, chapter) => {
+    const { url, label, number } = chapter;
+    if (number == null || list.some((entry) => entry.number === number || sameUrl(entry.url, url))) return list;
+    const after = list.findIndex((entry) => entry.number != null && entry.number > number);
+    return list.toSpliced(after < 0 ? list.length : after, 0, { url, label, number });
+  }, chapters);
+}
+
 /**
  * What to post for a freshly read series. The server overwrites cover and chapters, so a
- * known cover and chapters the site left out this time are carried over here.
+ * known cover and chapters the site left out this time are carried over here. When the same
+ * series was read somewhere else, it stays what it is and only gets the chapters it lacks.
  */
 export function prepareSave(fresh, existing, opened) {
+  if (existing && !sameUrl(existing.sourceUrl, fresh.sourceUrl)) {
+    return {
+      ...fresh,
+      sourceUrl: existing.sourceUrl,
+      coverUrl: existing.coverUrl ?? fresh.coverUrl,
+      chapters: withMissing(existing.chapters, [...fresh.chapters, ...(opened ? [opened] : [])]),
+    };
+  }
   let chapters = fresh.chapters;
   if (existing && chapters.length < existing.chapters.length) {
-    const unseen = chapters.filter((c) => !existing.chapters.some((old) => sameUrl(old.url, c.url)));
+    // A chapter that came from another site before is not a second one.
+    const isKnown = (c) => existing.chapters.some((old) => sameUrl(old.url, c.url)
+      || (c.number != null && old.number === c.number && !sameSite(old.url, c.url)));
+    const unseen = chapters.filter((c) => !isKnown(c));
     chapters = [...existing.chapters, ...unseen];
   }
   if (opened && !chapters.some((chapter) => sameUrl(chapter.url, opened.url))) {

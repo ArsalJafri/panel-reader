@@ -85,11 +85,21 @@ function rememberScroll() {
   if (shownKey && !locked) scrolls.set(shownKey, window.scrollY);
 }
 
-function navigate(path, { replace = false, notice } = {}) {
+/** `notice` is for the library's own line, `tell` shows for a moment above any view. */
+function navigate(path, { replace = false, notice, tell } = {}) {
   rememberScroll();
   if (replace) history.replaceState({ ...entry(), key: newKey() }, '', path);
   else history.pushState({ key: newKey(), from: here() }, '', path);
   turnTo({ notice, focus: true });
+  if (tell) showToast(tell);
+}
+
+const TOAST = 6000;
+function showToast(text) {
+  document.querySelector('.toast')?.remove();
+  const toast = h('div', { class: 'undo toast', role: 'status' }, h('p', null, text));
+  document.body.append(toast);
+  setTimeout(() => toast.remove(), TOAST);
 }
 
 const replaceUrl = (path) => history.replaceState(entry(), '', path);
