@@ -42,7 +42,8 @@ normalizeUrl(input) => string   // adds https://, drops #fragment; throws LinkEr
 ```
 
 `fetchPage(url) => Promise<{html, finalUrl}>` is injected. LinkError reasons: those of
-Extracted plus `bad-link`, `not-found`, `blocked`, `unreachable`.
+Extracted plus `bad-link`, `not-found`, `blocked`, `unreachable`, and `webtoon` for webtoons.com,
+which is refused before anything is fetched.
 
 `NewSeries = {sourceUrl, title, coverUrl, mode, direction, chapters:Chapter[]}`
 
@@ -52,8 +53,8 @@ Extracted plus `bad-link`, `not-found`, `blocked`, `unreachable`.
 returning an `http.Server`, so tests can inject both. Storage sits behind `server/store.js`
 (`node:sqlite`), the only file that knows about the database.
 
-JSON in and out except where noted. Every `/api/*` route but `POST /api/session` and
-`GET /api/health` needs the session cookie, else 401. Errors: `{error:'<code>'}` with a
+JSON in and out except where noted. Anyone may use `GET /api/page`, `POST /api/session` and
+`GET /api/health`. Every other `/api/*` route is the owner's and needs the session cookie, else 401. Errors: `{error:'<code>'}` with a
 fitting status. Any path that is not a file and not `/api/*` returns `index.html`.
 
 | Route | Does |
@@ -62,8 +63,7 @@ fitting status. Any path that is not a file and not `/api/*` returns `index.html
 | `GET /api/session` | `{ok:true}` or 401 |
 | `POST /api/session` `{passcode}` | sets the cookie, one year; 401 `wrong-passcode`, or 429 `slow-down` after many wrong ones. The right passcode always works |
 | `DELETE /api/session` | clears it |
-| `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`. Errors: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 424 `unreachable` |
-| `GET /api/image?url=&from=` | streams one image; `from` is the chapter page, sent as Referer. Nothing is stored here; the browser may keep it for 30 days. WEBTOON images are asked for at quality 70 instead of 90 |
+| `GET /api/page?url=` | the page body as `text/plain`, charset kept, header `x-final-url`, compressed when the browser takes gzip. Errors, besides 429 `slow-down` and `busy-today` for visitors only: 400 `bad-link`, 404 `not-found`, 403 `blocked`, 424 `unreachable` |
 | `GET /api/series` | `{series:[SeriesSummary], kept}`, most recently read or added first. `kept` is `saved`, `failing` while the last save did not get through, or `none` without a repository |
 | `POST /api/series` NewSeries | creates, or on the same `sourceUrl` refreshes cover and chapters and keeps the saved title, mode, direction, offset and progress. Returns Series |
 | `GET /api/series/:id` | Series |
@@ -86,6 +86,7 @@ Progress = {chapterUrl, page, pageCount, finished, updatedAt}   // times are ISO
 
 ### Surviving a wiped server
 
+This is about the owner's library; a visitor's never reaches the server.
 A free host loses the disk on every sleep, restart and deploy, so each device keeps a copy of
 the library and puts it back. Every signed-in response carries `x-library`, a random id made
 with the database: a new id means a new, empty database. A device that sees an id it does not
@@ -110,7 +111,6 @@ createReader(root, {
   series,                       // Series
   chapterUrl, startPage,        // startPage is 0-based
   loadChapter,                  // (url) => Promise<Extracted>
-  imageUrl,                     // (src, chapterUrl) => proxied URL, used only when src fails
   onProgress,                   // ({chapterUrl, page, pageCount}) debounced by the reader
   onChapter,                    // (chapterUrl) after moving to another chapter
   onSettings,                   // ({mode?, direction?, offset?})
@@ -122,6 +122,11 @@ Pure layout logic lives in `public/js/reader/layout.js`, with no DOM, so tests c
 
 ## shell
 
-Routes, using the History API: `/` library, `/s/:id` series, `/s/:id/read?c=<chapterUrl>&p=<n>`
+`api.js` answers a visitor from `visitor.js`, a library in IndexedDB that follows the rules of
+`server/store.js`, and the owner from the server. Whoever has a copy of the server's library on
+the device is the owner: signing in makes it, signing out deletes it. The two never mix.
+`public/js/validate.js` checks what either library takes in.
+
+Routes, using the History API: `/` library, `/owner` the passcode, linked from nowhere, `/s/:id` series, `/s/:id/read?c=<chapterUrl>&p=<n>`
 reader (p is 1-based in the URL). `public/js/api.js` is the only file that calls `fetch`. An
 address of the form `/#key=<passcode>` signs in once and is then removed from the URL.

@@ -5,7 +5,6 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import zlib from 'node:zlib';
 import { chromium, devices } from 'playwright-core';
 import { createApp } from '../../server/app.js';
 import { fakeGitHub } from '../fake-github.js';
@@ -26,29 +25,8 @@ const drawing = (width, height, text) => `<svg xmlns="http://www.w3.org/2000/svg
   <rect width="100%" height="100%" fill="#f4f1ea"/><rect x="24" y="24" width="${width - 48}" height="${height - 48}" fill="none" stroke="#222" stroke-width="6"/>
   <text x="50%" y="50%" font-family="sans-serif" font-size="150" text-anchor="middle" fill="#222">${text}</text></svg>`;
 
-/** A valid grey PNG, for the images that arrive through the server. */
-function png(width, height) {
-  const chunk = (type, data) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const out = Buffer.alloc(body.length + 8);
-    out.writeUInt32BE(data.length, 0);
-    body.copy(out, 4);
-    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
-    return out;
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(width, 0);
-  head.writeUInt32BE(height, 4);
-  head[8] = 8;
-  const rows = Buffer.alloc((width + 1) * height, 0xaa);
-  for (let y = 0; y < height; y += 1) rows[y * (width + 1)] = 0;
-  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
-    chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
-}
-
 async function startServer(port = 0, vault = undefined) {
   const dataDir = await mkdtemp(join(tmpdir(), 'panel-reader-e2e-'));
-  const proxied = [];
   const server = createApp({
     passcode,
     dataDir,
@@ -56,17 +34,12 @@ async function startServer(port = 0, vault = undefined) {
     lookup: async () => [{ address: '93.184.216.34', family: 4 }],
     fetch: async (url) => {
       if (pages.has(url)) return new Response(pages.get(url), { headers: { 'content-type': 'text/html; charset=utf-8' } });
-      if (/\.(jpe?g|png)$/i.test(url)) {
-        proxied.push(url);
-        return new Response(png(784, 1145), { headers: { 'content-type': 'image/png' } });
-      }
       return new Response('', { status: 404 });
     },
   });
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   return {
-    proxied,
     port: server.address().port,
     base: `http://127.0.0.1:${server.address().port}`,
     async stop() {
@@ -102,8 +75,10 @@ const until = (page, number) => page.waitForFunction(
   (wanted) => Number(new URLSearchParams(location.search).get('p')) === wanted, number);
 const shot = (page, name) => page.screenshot({ path: join(output, `${name}.png`) });
 
-async function paste(page, base, link) {
-  await page.goto(`${base}/#key=${passcode}`);
+/** Opens a link as a visitor, or as the owner. */
+async function paste(page, base, link, { asOwner = false } = {}) {
+  await page.goto(asOwner ? `${base}/#key=${passcode}` : `${base}/`);
+  if (asOwner) await page.getByRole('button', { name: 'Sign out' }).waitFor();
   await page.getByRole('textbox').first().fill(link);
   await page.keyboard.press('Enter');
 }
@@ -115,7 +90,7 @@ const scenarios = {
     const first = page.getByRole('button', { name: /^Remove / });
     const listed = () => page.evaluate(async () => (await (await fetch('/api/series')).json()).series.length);
     try {
-      await paste(page, server.base, chapterOne);
+      await paste(page, server.base, chapterOne, { asOwner: true });
       await page.locator('.reader img').first().waitFor();
       await page.goto(`${server.base}/`);
       await first.click();
@@ -141,14 +116,8 @@ const scenarios = {
     const server = await startServer();
     const { page, problems, context } = await visit({ viewport: { width: 1440, height: 900 } });
     try {
-      await page.goto(`${server.base}/`);
-      await page.getByLabel('Passcode').fill('not it');
-      await page.getByRole('button', { name: 'Open' }).click();
-      await page.getByRole('alert').filter({ hasText: /\w/ }).waitFor();
-      await shot(page, 'passcode-wrong');
       await paste(page, server.base, chapterOne);
       await page.waitForURL(/\/read\?/);
-      assert.ok(!page.url().includes('key='));
       await page.locator('.reader img').first().waitFor();
       await page.keyboard.press('ArrowLeft');          // forward in a manga; 03 is a double page
       await until(page, 2);
@@ -162,6 +131,8 @@ const scenarios = {
       await page.goBack();
       await page.getByText('Continue').first().waitFor();
       await shot(page, 'library');
+      await page.reload();
+      await page.getByText('kept in this browser only').waitFor();
       await page.getByText('Continue').first().click();
       await until(page, 4);
       assert.deepEqual(problems, []);
@@ -186,7 +157,7 @@ const scenarios = {
     } finally { await context.close(); await server.stop(); }
   },
 
-  async 'a series link opens 146 chapters, and a refused image comes through the server'() {
+  async 'a series link opens 146 chapters, and a refused image leads to its own page'() {
     const server = await startServer();
     const { page, problems, context } = await visit({ viewport: { width: 820, height: 1180 } }, { refuse: (name) => name === '01.jpg' });
     try {
@@ -197,9 +168,10 @@ const scenarios = {
       assert.ok(/\b146\b/.test(await page.locator('main').innerText()), 'the page says 146 chapters');
       await page.getByText('Start reading').first().click();
       await page.waitForURL(/\/read/);
-      await page.waitForFunction(() => [...document.querySelectorAll('.reader img')]
-        .some((img) => img.src.includes('/api/image') && img.naturalWidth === 784));
-      assert.equal(server.proxied.length, 1);
+      await page.getByText('Page 1 didn’t load').waitFor();
+      assert.equal(await page.getByRole('link', { name: 'Open the original page' }).getAttribute('href'), chapterOne);
+      await page.waitForTimeout(400);
+      await shot(page, 'reader-refused-image');
       assert.deepEqual(problems, []);
     } finally { await context.close(); await server.stop(); }
   },
@@ -209,7 +181,7 @@ const scenarios = {
     const { defaultBrowserType, ...phone } = devices['iPhone 13'];
     const { page, problems, context } = await visit(phone);
     try {
-      await paste(page, server.base, chapterOne);
+      await paste(page, server.base, chapterOne, { asOwner: true });
       await page.locator('.reader img').first().waitFor();
       const { width, height } = page.viewportSize();
       await page.touchscreen.tap(width * 0.08, height / 2);
@@ -240,7 +212,7 @@ const scenarios = {
     const before = await visit(phone);
     let after;
     try {
-      await paste(before.page, server.base, chapterOne);
+      await paste(before.page, server.base, chapterOne, { asOwner: true });
       await before.page.locator('.reader img').first().waitFor();
       const { width, height } = before.page.viewportSize();
       await before.page.touchscreen.tap(width * 0.08, height / 2);
@@ -259,6 +231,54 @@ const scenarios = {
       await until(after.page, 2);
       assert.deepEqual([...before.problems, ...after.problems], []);
     } finally { await before.context.close(); await after?.context.close(); await server.stop(); }
+  },
+
+  async 'the owner and a visitor in one browser keep their own libraries'() {
+    const server = await startServer();
+    const { page, problems, context } = await visit({ viewport: { width: 1440, height: 900 } });
+    const pepper = 'https://www.peppercarrot.com/en/webcomics/peppercarrot.html';
+    const kagura = page.getByRole('link', { name: 'Kagurabachi' }).first();
+    try {
+      await page.goto(`${server.base}/`);
+      await page.getByText('Nothing filed yet').waitFor();
+      await shot(page, 'visitor-first-visit');
+      await paste(page, server.base, chapterOne);
+      await page.waitForURL(/\/read\?/);
+
+      await page.goto(`${server.base}/owner`);
+      await page.getByLabel('Passcode').fill('not it');
+      await page.getByRole('button', { name: 'Open' }).click();
+      await page.getByRole('alert').filter({ hasText: /\w/ }).waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, 'passcode-wrong');
+      await page.getByLabel('Passcode').fill(passcode);
+      await page.getByRole('button', { name: 'Open' }).click();
+      await page.getByText('Nothing filed yet').waitFor();
+      await page.getByRole('textbox').first().fill(pepper);
+      await page.keyboard.press('Enter');
+      await page.waitForURL(/\/s\//);
+
+      await page.goto(`${server.base}/`);
+      await page.getByRole('button', { name: 'Sign out' }).waitFor();
+      assert.equal(await kagura.count(), 0, 'the owner does not get what a visitor filed');
+      await page.getByRole('button', { name: 'Sign out' }).click();
+      await kagura.waitFor();
+      assert.equal(await page.getByRole('link', { name: 'Pepper&Carrot' }).count(), 0, 'nor the visitor what the owner filed');
+      assert.equal(await page.getByRole('button', { name: 'Sign out' }).count(), 0);
+      assert.deepEqual(problems, []);
+    } finally { await context.close(); await server.stop(); }
+  },
+
+  async 'a WEBTOON link says why it does not open'() {
+    const server = await startServer();
+    const { page, problems, context } = await visit({ ...devices['iPhone 13'], defaultBrowserType: undefined });
+    try {
+      await paste(page, server.base, 'https://www.webtoons.com/en/action/hero-killer/list?title_no=2745');
+      await page.getByText('We cannot open WEBTOON links yet.').waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, 'phone-webtoon');
+      assert.deepEqual(problems, []);
+    } finally { await context.close(); await server.stop(); }
   },
 
   async 'a comic without declared sizes reads left to right, and scrolls when asked'() {
